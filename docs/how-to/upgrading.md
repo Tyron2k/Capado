@@ -87,24 +87,100 @@ collapsed absence reasons to
 fills in `vacation` / `other`, not the values that were there. Assume the release you are applying
 contains something equivalent unless you have checked that it does not.
 
+Work from the directory with the running installation's Compose file and `.env`.
+Use the same project name and Compose options you normally use for this installation.
+Record the exact image tag currently deployed. Keep the backup directory in protected
+storage outside version control because it contains the database and application secrets.
+Pause writes before taking the backup you will use for rollback.
+
 ```bash
-docker exec <db-container> pg_dump -U <user> -d <database> -Fc \
-  > capado-$(date +%F-%H%M).dump
+umask 077 &&
+backup_dir=$(mktemp -d "$PWD/capado-backup.XXXXXXXX") &&
+cp .env docker-compose.prod.yml "$backup_dir/" &&
+docker compose -f docker-compose.prod.yml exec -T db \
+  sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$backup_dir/capado.dump" &&
+docker compose -f docker-compose.prod.yml exec -T db pg_restore -l \
+  < "$backup_dir/capado.dump" > "$backup_dir/contents.txt" &&
+grep -c 'TABLE DATA' "$backup_dir/contents.txt"
 ```
 
-Verify the dump is readable and contains data sections, not just a schema:
+Continue only when the block succeeds and prints a count greater than zero. Pin
+`CAPADO_VERSION` in the **saved** `.env` to the exact running version. For example,
+use `0.2.0` when the application footer shows `Capado v0.2.0`. Rehearse recovery
+against the target release before upgrading.
 
-```bash
-docker exec -i <db-container> pg_restore -l < capado-<stamp>.dump | grep -c "TABLE DATA"
+### Restore a copy with Docker Compose
+
+This procedure uses the supplied production Compose file with PostgreSQL 18.
+Create `compose.recovery.yml` next to it. The override needs a Compose version that
+supports [`!reset` and `!override`](https://docs.docker.com/reference/compose-file/merge/).
+It gives the recovery stack its own container names and exposes the UI only on localhost.
+If port 33301 is in use, change it in all three settings below.
+
+```yaml
+services:
+  db:
+    container_name: !reset null
+  backend:
+    container_name: !reset null
+    environment:
+      CORS_ORIGINS: http://localhost:33301
+      FRONTEND_URL: http://localhost:33301
+      COOKIE_SECURE: "false"
+  frontend:
+    container_name: !reset null
+    environment:
+      API_BACKEND_URL: http://backend:3001
+    ports: !override
+      - "127.0.0.1:33301:3000"
 ```
 
-A count of zero means you have a schema-only dump and no backup.
+Choose a **new, unused Compose project name** so the database volume is empty.
+Set `backup_dir` to your saved directory if you have opened a new shell. Set
+`recovery_version` to the exact tag of the image pair you want to verify.
 
-This verifies readability and data sections. To verify recovery, restore the dump
-into a **new database on an isolated test PostgreSQL instance**, upgrade that
-database, start a test backend against it and check authentication, planning and
-historical data. Keep mail and scheduled maintenance disabled on a restored copy.
-Only proceed with the installation upgrade after the restore check succeeds.
+```bash
+recovery_project=capado-restore
+recovery_version=REPLACE_WITH_TARGET_TAG
+recovery_file=docker-compose.prod.yml
+recovery() {
+  CAPADO_VERSION="$recovery_version" docker compose -p "$recovery_project" \
+    --env-file "${backup_dir:?Set backup_dir to your saved directory}/.env" \
+    -f "$recovery_file" -f compose.recovery.yml "$@"
+}
+
+recovery pull backend frontend &&
+recovery up -d --wait db &&
+recovery exec -T db sh -c \
+  'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --exit-on-error --single-transaction' \
+  < "$backup_dir/capado.dump"
+```
+
+If any command fails, stop here. On the restored copy, disable background jobs
+and email before starting the app. Keep any external maintenance scheduler
+disconnected from this copy.
+
+```bash
+recovery exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE organization_settings
+SET scheduler_enabled = false, smtp_enabled = false
+WHERE singleton_key = 'default'
+RETURNING scheduler_enabled, smtp_enabled;
+SQL
+```
+
+Continue only when the query returns one row with `f` in both columns.
+
+```bash
+recovery up -d --wait &&
+recovery ps &&
+recovery exec -T db sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version_num FROM alembic_version;"'
+```
+
+Open http://localhost:33301. Sign in with an existing account and verify its
+permissions, a known project with its bookings, and the audit history. Compare
+the reported schema revision with the one expected for the target release.
+Proceed with the installation upgrade once the test passes.
 
 The repository's automated recovery test uses synthetic records and the actual
 `pg_dump`/`pg_restore` clients. It restores both revision `002` backups and backups
@@ -387,15 +463,17 @@ again, and failed jobs remain eligible according to their schedule.
 Migration `002` intentionally cannot be downgraded: once booking instants and
 their configured display zone have changed, converting back would lose their
 meaning. Restore the pre-upgrade database dump and previous images instead.
-Other migrations may also be lossy:
+Stop writes to the upgraded installation. Repeat
+[Restore a copy with Docker Compose](#restore-a-copy-with-docker-compose) using
+an unused project name, such as `capado-rollback`. In that procedure set
+`recovery_file="$backup_dir/docker-compose.prod.yml"` and set `recovery_version`
+to the original tag saved in the backup. This starts the old image pair against
+the pre-upgrade data. Writes made after the backup will be absent.
 
-- deleted absence causes do not come back (see step 1)
-- audit entries and baselines deleted by a pruning run do not come back
-- availability windows that wrap past midnight are dropped, because the older schema cannot
-  represent them
-- folders are dropped; the projects that were in them survive, unfiled
-
-If any of that matters, restore the dump instead of downgrading.
+Verify sign-in, permissions, bookings and audit history before redirecting users.
+For a live cutover, restore the original public URL and secure-cookie settings,
+then point traffic to the recovered frontend. Re-enable mail and maintenance as
+appropriate for the installation. Keep the upgraded volume until the rollback is verified.
 
 ---
 
