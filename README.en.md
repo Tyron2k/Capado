@@ -101,7 +101,7 @@ curl -O https://raw.githubusercontent.com/Tyron2k/Capado/main/docker-compose.pro
 curl -o .env https://raw.githubusercontent.com/Tyron2k/Capado/main/.env.example
 
 # Two values are mandatory — the backend refuses to start without them:
-#   POSTGRES_PASSWORD   any strong password
+#   POSTGRES_PASSWORD   openssl rand -hex 24
 #   JWT_SECRET_KEY      openssl rand -hex 32
 # Trying it on plain HTTP at localhost? Also set COOKIE_SECURE=false, or you
 # will be logged out on every page load.
