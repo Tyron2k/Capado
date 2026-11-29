@@ -94,16 +94,17 @@ storage outside version control because it contains the database and application
 Pause writes before taking the backup you will use for rollback.
 
 ```bash
-umask 077
-backup_dir=$(mktemp -d "$PWD/capado-backup.XXXXXXXX")
-cp .env docker-compose.prod.yml "$backup_dir/"
+umask 077 &&
+backup_dir=$(mktemp -d "$PWD/capado-backup.XXXXXXXX") &&
+cp .env docker-compose.prod.yml "$backup_dir/" &&
 docker compose -f docker-compose.prod.yml exec -T db \
-  sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$backup_dir/capado.dump"
+  sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$backup_dir/capado.dump" &&
 docker compose -f docker-compose.prod.yml exec -T db pg_restore -l \
-  < "$backup_dir/capado.dump" | grep -c 'TABLE DATA'
+  < "$backup_dir/capado.dump" > "$backup_dir/contents.txt" &&
+grep -c 'TABLE DATA' "$backup_dir/contents.txt"
 ```
 
-Check that the dump command succeeded and the count is greater than zero. Pin
+Continue only when the block succeeds and prints a count greater than zero. Pin
 `CAPADO_VERSION` in the **saved** `.env` to the exact running version. For example,
 use `0.2.0` when the application footer shows `Capado v0.2.0`. Rehearse recovery
 against the target release before upgrading.
@@ -144,17 +145,18 @@ recovery_version=REPLACE_WITH_TARGET_TAG
 recovery_file=docker-compose.prod.yml
 recovery() {
   CAPADO_VERSION="$recovery_version" docker compose -p "$recovery_project" \
-    --env-file "$backup_dir/.env" -f "$recovery_file" -f compose.recovery.yml "$@"
+    --env-file "${backup_dir:?Set backup_dir to your saved directory}/.env" \
+    -f "$recovery_file" -f compose.recovery.yml "$@"
 }
 
-recovery pull backend frontend
-recovery up -d --wait db
+recovery pull backend frontend &&
+recovery up -d --wait db &&
 recovery exec -T db sh -c \
   'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --exit-on-error --single-transaction' \
   < "$backup_dir/capado.dump"
 ```
 
-If the restore fails, stop here. On the restored copy, disable background jobs
+If any command fails, stop here. On the restored copy, disable background jobs
 and email before starting the app. Keep any external maintenance scheduler
 disconnected from this copy.
 
@@ -170,8 +172,8 @@ SQL
 Continue only when the query returns one row with `f` in both columns.
 
 ```bash
-recovery up -d --wait
-recovery ps
+recovery up -d --wait &&
+recovery ps &&
 recovery exec -T db sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version_num FROM alembic_version;"'
 ```
 
