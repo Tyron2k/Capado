@@ -390,6 +390,28 @@ class CalendarService:
             raise BusinessRuleError("give exactly one of resource_id or group_id")
         if valid_until is not None and valid_until < valid_from:
             raise BusinessRuleError("The binding end must not precede its start.")
+        if (
+            isinstance(self.session, AsyncSession)
+            and self.session.get_bind().dialect.name == "postgresql"
+        ):
+            target = (
+                f"calendar-binding:resource:{resource_id}"
+                if resource_id is not None
+                else f"calendar-binding:group:{group_id}"
+            )
+            # Concurrent inserts can deadlock in the exclusion check even after
+            # both requests have checked for overlaps.
+            await self.session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:target, 0))"),
+                {"target": target},
+            )
+            # Match the CSV import's table-before-row order. These write locks
+            # are compatible with other binding writers for different targets.
+            await self.session.execute(
+                text(
+                    "LOCK TABLE audit_log, resource_work_profiles IN ROW EXCLUSIVE MODE"
+                )
+            )
         # Keep the referenced profile alive through the binding's commit, without
         # serializing independent bindings that merely share a profile.
         await self.get_profile(profile_id, key_share=True)

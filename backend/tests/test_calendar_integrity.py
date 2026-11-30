@@ -13,6 +13,7 @@ from app.models.resource import PersonalResource
 from app.models.resource_group import ResourceGroup
 from app.models.site import Site
 from app.models.user import User
+from app.services.calendar_service import CalendarService
 from app.services.working_time_service import WorkingTimeService
 from tests.test_project_integrity import client_for
 from tests.test_resource_group_orm import resource_database  # noqa: F401
@@ -60,6 +61,22 @@ async def snapshot(engine, model):
         ).all()
         audit = await session.scalar(sa.select(sa.func.count()).select_from(AuditLog))
         return values, audit
+
+
+async def wait_for_lock_waiters(engine, count=1):
+    async with AsyncSession(engine) as observer, asyncio.timeout(5):
+        while (
+            await observer.scalar(
+                sa.text(
+                    "SELECT count(DISTINCT l.pid) FROM pg_locks l "
+                    "JOIN pg_stat_activity a USING(pid) "
+                    "WHERE a.datname=current_database() AND NOT l.granted"
+                )
+            )
+            or 0
+        ) < count:
+            await observer.rollback()
+            await asyncio.sleep(0.01)
 
 
 @pytest.mark.parametrize("kind", ["profiles", "sites"])
@@ -199,45 +216,51 @@ async def test_parallel_default_choices_leave_one_default(
 @pytest.mark.parametrize("target", ["resource_id", "group_id"])
 @pytest.mark.parametrize("open_end", [False, True])
 async def test_parallel_overlapping_bindings_have_one_winner(
-    resource_database, monkeypatch, target, open_end
+    resource_database, target, open_end
 ):
     uid, group, profiles, _sites, resources = await seed(resource_database)
-    original = AsyncSession.execute
-    count, release = 0, asyncio.Event()
-
-    async def synchronize(self, statement, *args, **kwargs):
-        nonlocal count
-        result = await original(self, statement, *args, **kwargs)
-        sql = str(statement)
-        if sql.startswith("SELECT resource_work_profiles."):
-            count += 1
-            if count == 2:
-                release.set()
-            await asyncio.wait_for(release.wait(), timeout=10)
-        return result
-
-    monkeypatch.setattr(AsyncSession, "execute", synchronize)
+    target_id = resources[0] if target == "resource_id" else group
     data = {
-        target: str(resources[0] if target == "resource_id" else group),
+        target: str(target_id),
         "valid_from": DAY.isoformat(),
         "valid_until": None if open_end else (DAY + timedelta(days=5)).isoformat(),
     }
-    async with client_for(resource_database, uid) as client:
-        responses = await asyncio.wait_for(
-            asyncio.gather(
-                *(
-                    client.post(
-                        "/api/resource-work-profiles",
-                        json={**data, "profile_id": str(pid)},
-                    )
-                    for pid in profiles
-                )
-            ),
-            timeout=20,
+    async with (
+        AsyncSession(resource_database) as holder,
+        client_for(resource_database, uid) as client,
+    ):
+        # Both requests miss this uncommitted row in the overlap query. Without
+        # serialization both inserts wait on its exclusion check, then on each other.
+        holder.add(
+            ResourceWorkProfile(
+                **{target: target_id}, profile_id=profiles[0], valid_from=DAY
+            )
         )
+        await holder.flush()
+        tasks = [
+            asyncio.create_task(
+                client.post(
+                    "/api/resource-work-profiles",
+                    json={**data, "profile_id": str(pid)},
+                )
+            )
+            for pid in profiles
+        ]
+        try:
+            await wait_for_lock_waiters(resource_database, count=2)
+            await holder.rollback()
+            responses = await asyncio.wait_for(asyncio.gather(*tasks), timeout=10)
+        finally:
+            await holder.rollback()
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
     assert sorted(r.status_code for r in responses) == [201, 400], [
         r.text for r in responses
     ]
+    rejected = next(r for r in responses if r.status_code == 400)
+    assert "already has a profile" in rejected.json()["detail"]
     async with AsyncSession(resource_database) as session:
         assert (
             await session.scalar(
@@ -493,14 +516,7 @@ async def test_waiting_binding_does_not_block_another_target(resource_database):
                 )
             )
             try:
-                async with AsyncSession(resource_database) as observer:
-                    async with asyncio.timeout(5):
-                        while not await observer.scalar(
-                            sa.text(
-                                "SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE a.datname=current_database() AND NOT l.granted)"
-                            )
-                        ):
-                            await asyncio.sleep(0.01)
+                await wait_for_lock_waiters(resource_database)
                 independent = await asyncio.wait_for(
                     client.post(
                         "/api/resource-work-profiles",
@@ -518,6 +534,64 @@ async def test_waiting_binding_does_not_block_another_target(resource_database):
                 if not blocked.done():
                     blocked.cancel()
                 await asyncio.gather(blocked, return_exceptions=True)
+
+
+async def test_csv_import_waits_for_in_progress_binding(resource_database, monkeypatch):
+    from app.services.import_export import csv_format, csv_transfer
+
+    uid, group, profiles, _sites, _resources = await seed(resource_database)
+    async with AsyncSession(resource_database) as session:
+        rows = csv_format._read_csv(
+            await csv_transfer.export_area(session, "personnel")
+        )
+
+    read_finished, release = asyncio.Event(), asyncio.Event()
+    list_bindings = CalendarService.list_bindings
+
+    async def hold_binding(self, *args, **kwargs):
+        current = await list_bindings(self, *args, **kwargs)
+        read_finished.set()
+        await release.wait()
+        return current
+
+    async def import_csv():
+        async with AsyncSession(resource_database) as session:
+            return await csv_transfer.import_area_rows(session, "personnel", rows, uid)
+
+    monkeypatch.setattr(CalendarService, "list_bindings", hold_binding)
+    async with client_for(resource_database, uid) as client:
+        tasks = [
+            asyncio.create_task(
+                client.post(
+                    "/api/resource-work-profiles",
+                    json={
+                        "profile_id": str(profiles[0]),
+                        "group_id": str(group),
+                        "valid_from": DAY.isoformat(),
+                    },
+                )
+            )
+        ]
+        try:
+            await asyncio.wait_for(read_finished.wait(), timeout=5)
+            tasks.append(asyncio.create_task(import_csv()))
+            await wait_for_lock_waiters(resource_database)
+            release.set()
+            response, imported = await asyncio.wait_for(
+                asyncio.gather(*tasks), timeout=10
+            )
+        finally:
+            release.set()
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    assert response.status_code == 201, response.text
+    assert not imported.errors, imported.errors
+    async with AsyncSession(resource_database) as session:
+        binding = await session.scalar(sa.select(ResourceWorkProfile))
+        assert binding is not None and binding.group_id == group
 
 
 @pytest.mark.parametrize("kind", ["profiles", "sites"])
