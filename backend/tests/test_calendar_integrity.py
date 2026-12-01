@@ -2,14 +2,19 @@
 
 import asyncio
 from datetime import date, timedelta
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.audit import AuditLog
-from app.models.calendar import ResourceWorkProfile, WorkWeekProfile
-from app.models.resource import PersonalResource
+from app.models.calendar import (
+    InfrastructureAvailabilityWindow,
+    ResourceWorkProfile,
+    WorkWeekProfile,
+)
+from app.models.resource import InfrastructureResource, PersonalResource, ResourceType
 from app.models.resource_group import ResourceGroup
 from app.models.site import Site
 from app.models.user import User
@@ -276,6 +281,162 @@ async def test_parallel_overlapping_bindings_have_one_winner(
             )
             == 1
         )
+
+
+async def test_calendar_writes_require_existing_resources(resource_database):
+    uid, _group, profiles, _sites, people = await seed(resource_database)
+    async with AsyncSession(resource_database) as session:
+        group = ResourceGroup(
+            name="Equipment", resource_type=ResourceType.infrastructure
+        )
+        session.add(group)
+        await session.flush()
+        machine = InfrastructureResource(name="Crane", group_id=group.id)
+        machine_id = machine.id
+        session.add(machine)
+        await session.commit()
+
+    profile = {"profile_id": str(profiles[0]), "valid_from": DAY.isoformat()}
+    window = {"weekday": 0, "start_time": "08:00", "end_time": "16:00"}
+    unknown = str(uuid4())
+    async with client_for(resource_database, uid) as client:
+        rejected = [
+            await client.post(
+                "/api/resource-work-profiles", json={**profile, "resource_id": unknown}
+            )
+        ]
+        for resource_id in (str(people[0]), unknown):
+            rejected.append(
+                await client.post(
+                    "/api/infrastructure-windows",
+                    json={**window, "resource_id": resource_id},
+                )
+            )
+        assert [response.status_code for response in rejected] == [404, 404, 404]
+
+        assert (
+            await client.post(
+                "/api/resource-work-profiles",
+                json={**profile, "resource_id": str(machine_id)},
+            )
+        ).status_code == 201
+        assert (
+            await client.post(
+                "/api/infrastructure-windows",
+                json={**window, "resource_id": str(machine_id)},
+            )
+        ).status_code == 201
+
+    async with AsyncSession(resource_database) as session:
+        for model in (ResourceWorkProfile, InfrastructureAvailabilityWindow):
+            assert (await session.scalars(sa.select(model.resource_id))).all() == [
+                machine_id
+            ]
+
+
+async def test_binding_waiting_for_erasure_cannot_recreate_a_reference(
+    resource_database, monkeypatch
+):
+    uid, _group, profiles, _sites, people = await seed(resource_database)
+    resource_id = people[0]
+    removed, release = asyncio.Event(), asyncio.Event()
+    execute = AsyncSession.execute
+
+    async def hold_erasure(self, statement, *args, **kwargs):
+        result = await execute(self, statement, *args, **kwargs)
+        if str(statement).startswith("DELETE FROM resource_work_profiles"):
+            removed.set()
+            await release.wait()
+        return result
+
+    monkeypatch.setattr(AsyncSession, "execute", hold_erasure)
+    async with client_for(resource_database, uid) as client:
+        erase = asyncio.create_task(
+            client.delete(f"/api/resources/personal/{resource_id}/erase")
+        )
+        tasks = [erase]
+        try:
+            await asyncio.wait_for(removed.wait(), timeout=5)
+            bind = asyncio.create_task(
+                client.post(
+                    "/api/resource-work-profiles",
+                    json={
+                        "profile_id": str(profiles[0]),
+                        "resource_id": str(resource_id),
+                        "valid_from": DAY.isoformat(),
+                    },
+                )
+            )
+            waiting = asyncio.create_task(wait_for_lock_waiters(resource_database))
+            tasks.extend([bind, waiting])
+            completed, _ = await asyncio.wait(
+                (bind, waiting), return_when=asyncio.FIRST_COMPLETED
+            )
+            if waiting in completed:
+                await waiting
+            release.set()
+            erased, bound = await asyncio.wait_for(
+                asyncio.gather(erase, bind), timeout=10
+            )
+        finally:
+            release.set()
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    assert erased.status_code == 200, erased.text
+    assert bound.status_code == 404, bound.text
+    async with AsyncSession(resource_database) as session:
+        assert await session.get(PersonalResource, resource_id) is None
+        assert await session.scalar(sa.select(ResourceWorkProfile.id)) is None
+
+
+async def test_committed_binding_response_survives_parallel_erasure(
+    resource_database, monkeypatch
+):
+    from app.services.conflict_refresh import refresh_after_commit
+
+    uid, _group, profiles, _sites, people = await seed(resource_database)
+    resource_id = people[0]
+    saved, release = asyncio.Event(), asyncio.Event()
+
+    async def hold_refresh(session, resource_ids):
+        saved.set()
+        await release.wait()
+        await refresh_after_commit(session, resource_ids)
+
+    monkeypatch.setattr(
+        "app.services.calendar_service.refresh_after_commit", hold_refresh
+    )
+    async with client_for(resource_database, uid) as client:
+        bind = asyncio.create_task(
+            client.post(
+                "/api/resource-work-profiles",
+                json={
+                    "profile_id": str(profiles[0]),
+                    "resource_id": str(resource_id),
+                    "valid_from": DAY.isoformat(),
+                },
+            )
+        )
+        try:
+            await asyncio.wait_for(saved.wait(), timeout=5)
+            erased = await client.delete(f"/api/resources/personal/{resource_id}/erase")
+            assert erased.status_code == 200, erased.text
+            assert erased.json()["work_profiles"] == 1
+            release.set()
+            response = await asyncio.wait_for(bind, timeout=5)
+        finally:
+            release.set()
+            if not bind.done():
+                bind.cancel()
+            await asyncio.gather(bind, return_exceptions=True)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["resource_id"] == str(resource_id)
+    async with AsyncSession(resource_database) as session:
+        assert await session.scalar(sa.select(ResourceWorkProfile.id)) is None
 
 
 async def test_inclusive_boundaries_independent_targets_and_resolution(
