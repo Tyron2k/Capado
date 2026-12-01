@@ -28,6 +28,7 @@ from app.models.resource_group import ResourceGroup
 from app.models.site import Site
 from app.models.skill import PersonalResourceSkill
 from app.models.user import User
+from app.services.calendar_service import lock_work_profile_target
 from app.services.partial_update import UNSET, UnsetType
 
 
@@ -238,6 +239,7 @@ async def erase_personal_resource(
     Commits once, at the end. The service owns the transaction here because resources are
     service-owned — see ``tests/test_transaction_boundary.py``.
     """
+    await lock_work_profile_target(session, resource_id=resource_id)
     resource = await get_personal_resource_by_id(session, resource_id)
     report = ErasureReport(resource_id=resource.id)
 

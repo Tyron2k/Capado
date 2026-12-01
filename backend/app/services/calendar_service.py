@@ -32,6 +32,7 @@ from app.models.calendar import (
     ResourceWorkProfile,
     WorkWeekProfile,
 )
+from app.models.resource import InfrastructureResource, PersonalResource
 from app.models.resource_group import ResourceGroup
 from app.models.site import Site
 from app.services.conflict_refresh import refresh_after_commit
@@ -53,6 +54,28 @@ async def lock_calendar_default(
         await session.execute(
             text("SELECT pg_advisory_xact_lock(:namespace, :key)"),
             {"namespace": 0x43_41_50_43, "key": 1 if table == "sites" else 2},
+        )
+
+
+async def lock_work_profile_target(
+    session: AsyncSession,
+    *,
+    resource_id: UUID | None = None,
+    group_id: UUID | None = None,
+) -> None:
+    """Keep binding creation and personal-resource erasure in one order per target."""
+    if (
+        isinstance(session, AsyncSession)
+        and session.get_bind().dialect.name == "postgresql"
+    ):
+        target = (
+            f"calendar-binding:resource:{resource_id}"
+            if resource_id is not None
+            else f"calendar-binding:group:{group_id}"
+        )
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:target, 0))"),
+            {"target": target},
         )
 
 
@@ -390,21 +413,15 @@ class CalendarService:
             raise BusinessRuleError("give exactly one of resource_id or group_id")
         if valid_until is not None and valid_until < valid_from:
             raise BusinessRuleError("The binding end must not precede its start.")
+        # Concurrent inserts can deadlock in the exclusion check even after
+        # both requests have checked for overlaps.
+        await lock_work_profile_target(
+            self.session, resource_id=resource_id, group_id=group_id
+        )
         if (
             isinstance(self.session, AsyncSession)
             and self.session.get_bind().dialect.name == "postgresql"
         ):
-            target = (
-                f"calendar-binding:resource:{resource_id}"
-                if resource_id is not None
-                else f"calendar-binding:group:{group_id}"
-            )
-            # Concurrent inserts can deadlock in the exclusion check even after
-            # both requests have checked for overlaps.
-            await self.session.execute(
-                text("SELECT pg_advisory_xact_lock(hashtextextended(:target, 0))"),
-                {"target": target},
-            )
             # Match the CSV import's table-before-row order. These write locks
             # are compatible with other binding writers for different targets.
             await self.session.execute(
@@ -423,6 +440,18 @@ class CalendarService:
             )
             if group is None:
                 raise NotFoundError("ResourceGroup", group_id)
+        elif resource_id is not None:
+            target_id = await self.session.scalar(
+                select(PersonalResource.id)
+                .where(PersonalResource.id == resource_id)
+                .union_all(
+                    select(InfrastructureResource.id).where(
+                        InfrastructureResource.id == resource_id
+                    )
+                )
+            )
+            if target_id is None:
+                raise NotFoundError("Resource", resource_id)
         for existing in await self.list_bindings(resource_id, group_id):
             existing_end = existing.valid_until or date.max
             new_end = valid_until or date.max
@@ -457,7 +486,8 @@ class CalendarService:
         await refresh_after_commit(
             self.session, [resource_id] if resource_id is not None else None
         )
-        await self.session.refresh(binding)
+        # The request session retains the inserted values after commit. A
+        # concurrent erasure may already have removed the persisted row.
         return binding
 
     async def delete_binding(self, binding_id: UUID) -> None:
@@ -492,6 +522,8 @@ class CalendarService:
         self, resource_id: UUID, weekday: int, start_time: time, end_time: time
     ) -> InfrastructureAvailabilityWindow:
         """Add an availability window to an infrastructure resource."""
+        if await self.session.get(InfrastructureResource, resource_id) is None:
+            raise NotFoundError("InfrastructureResource", resource_id)
         window = InfrastructureAvailabilityWindow(
             resource_id=resource_id,
             weekday=weekday,
