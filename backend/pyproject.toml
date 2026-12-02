@@ -16,7 +16,7 @@ dependencies = [
     "sqlalchemy[asyncio]==2.1.9",
     "alembic==1.20.1",
     "pydantic==2.14.4",
-    "bcrypt==5.0.0",
+    "bcrypt==5.1.0",
     "PyJWT==2.15.1",  # Imported as 'jwt' in app/services/auth_service.py
     "openpyxl==3.1.5",
     "python-multipart==0.0.34",  # Required by FastAPI for UploadFile/Form parsing
