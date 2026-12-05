@@ -142,6 +142,10 @@ describe('skill-conflict resource swap', () => {
     })
     expect(getAssignmentSuggestions).toHaveBeenCalledWith('a1', true)
     expect(previewButton.textContent).toBe('Vorschau')
+    expect(previewButton).toHaveAccessibleDescription(
+      'Bisherige Buchung · Original Resource · 01.09.2026 – 10.09.2026',
+    )
+    expect(getAssignment).not.toHaveBeenCalled()
     fireEvent.click(previewButton)
     expect(await screen.findByText('Konflikte: 0 → 0')).toBeInTheDocument()
     expect(previewAssignment).toHaveBeenCalledWith(

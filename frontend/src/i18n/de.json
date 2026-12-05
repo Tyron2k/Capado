@@ -357,6 +357,7 @@
     "noAlternatives": "Kein qualifizierter Ersatz desselben Ressourcentyps hat für diese gesamte Buchung freie Kapazität.",
     "noneAvailable": "Keine automatische Lösung gefunden. Verschiebungen suchen freie Betriebsfenster innerhalb des Arbeitspakets, höchstens 30 Tage in beide Richtungen. Buchungen oder Verfügbarkeit manuell prüfen.",
     "rankingScope": "Wenigste verbleibende Kapazitäts- und Belegungskonflikte zuerst. Die Zahlen gelten für die betroffenen Ressourcen und Zeiträume; die Vorschau prüft vor dem Anwenden erneut.",
+    "currentBooking": "Bisherige Buchung · {booking}",
     "impactUnavailable": "Wirkung nicht prüfbar",
     "remainingConflicts": "{count} verbleibend",
     "previousConflicts": "vorher {count}"

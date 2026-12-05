@@ -3,7 +3,7 @@
  * A suggestion is previewed before it can change the plan.
  */
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Badge, Button, Group, Loader, Modal, Stack, Text } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
@@ -29,6 +29,7 @@ import type {
   AssignmentCreate,
   AssignmentPreview,
   AssignmentUpdate,
+  ConflictAssignmentInfo,
 } from '../../types/assignment'
 import { useTranslation, type Locale } from '../../i18n'
 import { queryKeys } from '../../api/queryClient'
@@ -41,19 +42,39 @@ import {
 } from '../planning/assignmentUtils'
 import { patchForSuggestion } from './suggestionChange'
 import { useSettings } from '../../context/SettingsContext'
-import { formatDateTime } from '../../utils/date'
+import { formatDate, formatDateTime } from '../../utils/date'
+
+type Booking = Pick<
+  ConflictAssignmentInfo,
+  'resource_name' | 'start_at' | 'end_at' | 'start_date' | 'end_date'
+>
 
 type Props = (
-  | { conflictId: string; assignmentId?: never; assignmentIds?: never; alternativesOnly?: never }
+  | {
+      conflictId: string
+      assignmentId?: never
+      assignmentIds?: never
+      bookings?: never
+      alternativesOnly?: never
+    }
   | {
       assignmentId: string
       assignmentIds?: never
+      bookings?: never
       alternativesOnly?: boolean
       conflictId?: never
     }
   | {
       assignmentIds: string[]
       assignmentId?: never
+      bookings?: never
+      conflictId?: never
+      alternativesOnly?: boolean
+    }
+  | {
+      bookings: ReadonlyMap<string, Booking>
+      assignmentId?: never
+      assignmentIds?: never
       conflictId?: never
       alternativesOnly?: boolean
     }
@@ -101,16 +122,29 @@ function buildDescription(
   }
 }
 
+function formatBooking(booking: Booking, locale: Locale, timeZone: string): string {
+  const { resource_name, start_at, end_at, start_date, end_date } = booking
+  let period: string | undefined
+  if (start_at && end_at) {
+    period = `${formatDateTime(start_at, locale, timeZone)} – ${formatDateTime(end_at, locale, timeZone)}`
+  } else if (start_date && end_date) {
+    period = `${formatDate(start_date, locale)} – ${formatDate(end_date, locale)}`
+  }
+  return [resource_name, period].filter(Boolean).join(' · ')
+}
+
 export function ConflictSuggestions({
   conflictId,
   assignmentId,
   assignmentIds,
+  bookings,
   alternativesOnly = false,
   onApplied,
 }: Props) {
   const { t, locale } = useTranslation()
   const { settings } = useSettings()
   const queryClient = useQueryClient()
+  const bookingLabelId = useId()
   const [active, setActive] = useState<{
     suggestion: ConflictSuggestion
     patch: AssignmentUpdate
@@ -119,7 +153,9 @@ export function ConflictSuggestions({
     result: AssignmentPreview
   } | null>(null)
 
-  const ids = [...new Set(assignmentIds ?? (assignmentId ? [assignmentId] : []))].sort()
+  const ids = [
+    ...new Set(bookings?.keys() ?? assignmentIds ?? (assignmentId ? [assignmentId] : [])),
+  ].sort()
   const suggestionsKey = conflictId
     ? queryKeys.conflicts.suggestions(conflictId)
     : queryKeys.conflicts.assignmentSuggestions(ids.join(','), alternativesOnly)
@@ -319,6 +355,9 @@ export function ConflictSuggestions({
           const key = `${s.assignment_id}-${s.type}-${idx}`
           const label = t(`suggestions.type_${s.type}`)
           const desc = buildDescription(s, t, settings.timeZone, locale)
+          const booking = bookings?.get(s.assignment_id)
+          const original = booking && formatBooking(booking, locale, settings.timeZone)
+          const originalId = original ? `${bookingLabelId}-${idx}` : undefined
           const previewing = previewMutation.isPending && previewMutation.variables === s
           return (
             <Group component="li" key={key} gap="xs" wrap="nowrap">
@@ -332,6 +371,11 @@ export function ConflictSuggestions({
                   </Text>
                 )}
                 <Text size="xs">{desc}</Text>
+                {original && (
+                  <Text id={originalId} size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+                    {t('suggestions.currentBooking', { booking: original })}
+                  </Text>
+                )}
                 {!!s.matched_qualifications?.length && (
                   <Text size="xs" c="dimmed">
                     {t('suggestions.matchedQualifications', {
@@ -366,6 +410,7 @@ export function ConflictSuggestions({
                 size="compact-xs"
                 variant="light"
                 color={color}
+                aria-describedby={originalId}
                 aria-disabled={busy}
                 data-disabled={busy || undefined}
                 aria-busy={previewing}
