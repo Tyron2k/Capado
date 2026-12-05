@@ -3957,13 +3957,17 @@ export interface components {
         };
         /** Body_import_area_endpoint_api_data__area__import_post */
         Body_import_area_endpoint_api_data__area__import_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_import_assignments_endpoint_api_assignments_import_post */
         Body_import_assignments_endpoint_api_assignments_import_post: {
             /**
              * File
+             * Format: binary
              * @description Excel (.xlsx) or CSV (.csv) file
              */
             file: string;
@@ -3972,6 +3976,7 @@ export interface components {
         Body_import_infrastructure_endpoint_api_infrastructure_import_post: {
             /**
              * File
+             * Format: binary
              * @description Excel (.xlsx) or CSV (.csv) file
              */
             file: string;
@@ -3980,6 +3985,7 @@ export interface components {
         Body_import_migration_endpoint_api_migration_import_post: {
             /**
              * File
+             * Format: binary
              * @description Complete Capado CSV ZIP package
              */
             file: string;
@@ -3988,6 +3994,7 @@ export interface components {
         Body_import_personnel_endpoint_api_personnel_import_post: {
             /**
              * File
+             * Format: binary
              * @description Excel (.xlsx) or CSV (.csv) file
              */
             file: string;
@@ -3996,6 +4003,7 @@ export interface components {
         Body_import_projects_endpoint_api_projects_import_post: {
             /**
              * File
+             * Format: binary
              * @description Excel (.xlsx) or CSV (.csv) file
              */
             file: string;
@@ -4004,6 +4012,7 @@ export interface components {
         Body_import_templates_endpoint_api_templates_import_post: {
             /**
              * File
+             * Format: binary
              * @description Excel (.xlsx) or CSV (.csv) file
              */
             file: string;
@@ -4012,6 +4021,7 @@ export interface components {
         Body_upload_logo_api_settings_logo_post: {
             /**
              * File
+             * Format: binary
              * @description Logo image file (PNG, JPEG, WebP, GIF)
              */
             file: string;
