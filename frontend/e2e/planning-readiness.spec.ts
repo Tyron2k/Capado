@@ -199,10 +199,18 @@ test('combined planning: apply the top-ranked fix for the same machine overlap',
   await expect(
     verdict.getByText('Booking extends outside operating windows', { exact: true }),
   ).toBeVisible()
-  const top = verdict
+  const proposals = verdict
     .getByRole('list', { name: 'Resolution Suggestions', exact: true })
     .getByRole('listitem')
-    .first()
+  const forward = proposals.filter({ hasText: 'Shift 2 days forward' })
+  await expect(forward).toHaveCount(2)
+  await expect(forward.filter({ hasText: '1 remaining' })).toContainText(
+    'Current booking · Fictional crane · 2099-01-05 21:00 – 2099-01-06 01:00',
+  )
+  await expect(forward.filter({ hasText: '2 remaining' })).toContainText(
+    'Current booking · Fictional crane · 2099-01-05 22:00 – 2099-01-06 02:00',
+  )
+  const top = proposals.first()
   await expect(top).toContainText('0 remaining')
   await measure.step(() => top.getByRole('button', { name: 'Preview', exact: true }).click())
   const preview = page.getByRole('dialog', { name: /Preview: Move to/ })

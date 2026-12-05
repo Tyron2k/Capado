@@ -227,16 +227,21 @@ export function WorkPackageReadinessPanel({
                 {data.conflicts.findIndex((c) => c.resource_id === conflict.resource_id) ===
                   index && (
                   <ConflictSuggestions
-                    assignmentIds={data.assignments
-                      .filter(
-                        (a) =>
-                          a.resource_id === conflict.resource_id &&
-                          data.conflicts.some(
-                            (c) =>
-                              c.resource_id === a.resource_id && c.assignment_ids.includes(a.id),
-                          ),
+                    bookings={
+                      new Map(
+                        data.assignments
+                          .filter(
+                            (a) =>
+                              a.resource_id === conflict.resource_id &&
+                              data.conflicts.some(
+                                (c) =>
+                                  c.resource_id === a.resource_id &&
+                                  c.assignment_ids.includes(a.id),
+                              ),
+                          )
+                          .map((a) => [a.id, a]),
                       )
-                      .map((a) => a.id)}
+                    }
                     onApplied={onResolutionApplied}
                   />
                 )}

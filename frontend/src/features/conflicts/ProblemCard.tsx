@@ -253,10 +253,10 @@ export const ProblemCard = React.memo(function ProblemCard({
 
               {open && (
                 <ConflictSuggestions
-                  assignmentIds={
+                  bookings={
                     isCapacity
-                      ? bucket.assignments.map((a) => a.assignment_id)
-                      : (bucket.rawAssignments ?? []).map((a) => a.id)
+                      ? new Map(bucket.assignments.map((a) => [a.assignment_id, a]))
+                      : new Map(bucket.rawAssignments?.map((a) => [a.id, a]))
                   }
                   alternativesOnly={!isCapacity}
                   onApplied={onChanged}
