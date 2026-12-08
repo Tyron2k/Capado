@@ -11,7 +11,7 @@ license = "GPL-3.0-or-later"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi==0.165.2",
-    "uvicorn[standard]==0.55.0",  # CLI entry point: uv run uvicorn app.main:app
+    "uvicorn[standard]==0.56.0",  # CLI entry point: uv run uvicorn app.main:app
     "asyncpg==0.32.0",  # Engine driver loaded via postgresql+asyncpg:// URI
     "sqlalchemy[asyncio]==2.1.10",
     "alembic==1.20.1",
