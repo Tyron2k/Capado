@@ -122,6 +122,6 @@ jobs:
         uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
         with:
           token: ${{ steps.bot-token.outputs.token }}
-          renovate-version: 45.28.0
+          renovate-version: 45.30.0
         env:
           RENOVATE_FORCE: ${{ steps.work.outputs.force }}
