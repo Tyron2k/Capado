@@ -34,29 +34,17 @@ RUN npm run build
 #
 # nginxinc/nginx-unprivileged is the stock nginx image rebuilt to run as an unprivileged user
 # (uid 101) with its pid, cache and temp paths under locations a non-root process can write.
-# Using it instead of hardening plain nginx:alpine by hand avoids getting the writable-path set
-# subtly wrong, and it is the upstream-supported way to run nginx rootless.
-FROM nginxinc/nginx-unprivileged:alpine AS production
+# Use the upstream Debian runtime: Alpine 3.24's ARM64 package index was still
+# serving the affected BusyBox build after the fixed amd64 packages landed.
+FROM nginxinc/nginx-unprivileged:trixie@sha256:09b0d3eda2aa592d2487f284519419015cab010d7df16cd0fe224b585fc60eb6 AS production
 
-# Back to root only for the build-time steps (package upgrade, copying files); the base image
-# switches back to uid 101 at the end, and nothing below runs at runtime as root.
+# Patch OS packages at build time. Keep wget for existing Compose healthchecks,
+# including copies from releases where the Alpine image provided it via BusyBox.
 USER root
-
-# PATCH THE OS PACKAGES THE BASE IMAGE BRINGS.
-#
-# The first Trivy scan of this image reported 7 fixable HIGH advisories, all seven in `util-linux`
-# (CVE-2026-53612/53613/53614/76642/78408/78409/78410): present at 2.42.1-r0, fixed upstream in
-# 2.42.3. None of it comes from this application — `util-linux` arrives with the nginx base as a
-# transitive dependency.
-#
-# Pinning the base tag would not help: the tag is already floating, so the vulnerable version is
-# simply whatever it resolved to at build time, and we cannot make Docker Hub rebuild it.
-# Upgrading at build time is what we can actually control.
-#
-# The cost, stated: image contents now depend on build date, so two builds of the same commit can
-# differ. That is the accepted trade for OS patching, and this image was never byte-reproducible
-# anyway — the base tag floats.
-RUN apk upgrade --no-cache
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends wget \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /app/dist /usr/share/nginx/html
 # Use the nginx image's own envsubst-on-templates entrypoint to render the complete nginx config
