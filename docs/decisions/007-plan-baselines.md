@@ -138,9 +138,11 @@ Appended rather than edited, for the reason given in ADR-006's note of the same 
   packages and new misses of committed delivery dates in the stored schedule.
   These dates are not a forecast and do not use a reconstruction of past
   calendars or dependencies. For baselines created with the handover feature,
-  one versioned entry records detected capacity windows (resource IDs,
+  one versioned entry records computed capacity windows (resource IDs,
   dates and causes, not names). This is comparison evidence, not plan drift.
-  A window is clear only if its resource still exists and no currently detected
-  conflict overlaps the old window. This does not claim that later conflicts
-  were solved or that the original cause was fixed. Without saved evidence
-  the comparison reports the capacity history as unavailable.
+  Freeze and compare recompute those windows from plan and calendar inputs in
+  a single read-only PostgreSQL snapshot; they do not depend on the background
+  conflict cache. A window is clear only if its resource still exists and no
+  currently computed conflict overlaps the old window. This does not claim that later conflicts
+  were solved or that the original cause was fixed. Without saved evidence, or when the calculation exceeds its supported bounds,
+  the comparison reports capacity changes as unavailable.

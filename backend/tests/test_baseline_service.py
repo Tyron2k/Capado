@@ -12,6 +12,8 @@ from __future__ import annotations
 from datetime import date
 from uuid import UUID
 
+import pytest
+
 from app.models.assignment import Assignment
 from app.models.resource import ResourceType
 from app.services.baseline_service import (
@@ -250,3 +252,65 @@ def test_handover_capacity_requires_compatible_evidence_and_no_overlap():
     assert summarize_capacity([old], [], {}) == []
     cleared = summarize_capacity([old], [], names)
     assert cleared and cleared[0].resource_name == "Fixture crane"
+
+
+@pytest.mark.parametrize("cache_was_populated", [False, True])
+async def test_handover_uses_plan_inputs_even_if_conflict_cache_is_stale(
+    db_session, cache_was_populated
+):
+    from app.models.calendar import WorkWeekProfile
+    from app.models.conflict import Conflict
+    from app.models.project import Project, WorkPackage
+    from app.models.resource import PersonalResource
+    from app.models.resource_group import ResourceGroup
+    from app.services.baseline_service import BaselineService
+
+    day = date(2026, 6, 1)
+    group = ResourceGroup(name="Team")
+    project = Project(name="Fixture", start_date=day, end_date=day)
+    db_session.add_all([group, project, WorkWeekProfile(name="Week", is_default=True)])
+    await db_session.flush()
+    person = PersonalResource(name="Fixture planner", group_id=group.id)
+    jobs = [
+        WorkPackage(name=name, project_id=project.id, start_date=day, end_date=day)
+        for name in ("One", "Two")
+    ]
+    db_session.add_all([person, *jobs])
+    await db_session.flush()
+    bookings = [
+        Assignment(
+            resource_id=person.id,
+            resource_type=ResourceType.personal,
+            work_package_id=job.id,
+            start_date=day,
+            end_date=day,
+            allocation_percent=100,
+        )
+        for job in jobs
+    ]
+    db_session.add_all(bookings)
+    await db_session.commit()
+    cached = Conflict(
+        resource_id=person.id,
+        resource_type=ResourceType.personal,
+        start_date=day,
+        end_date=day,
+        total_assigned_percent=200,
+        available_percent=100,
+    )
+    if cache_was_populated:
+        db_session.add(cached)
+        await db_session.commit()
+    service = BaselineService(db_session)
+    baseline, _ = await service.create_baseline("Before")
+    if cache_was_populated:
+        # Simulate cache lag independently of actual plan inputs.
+        await db_session.delete(cached)
+        await db_session.commit()
+    unchanged = await service.diff(baseline.id)
+    assert unchanged.handover.cleared_capacity_windows == []
+    await db_session.delete(bookings[0])
+    await db_session.commit()
+    resolved = await service.diff(baseline.id)
+    assert resolved.handover.cleared_capacity_windows
+    assert resolved.handover.cleared_capacity_windows[0].resource_name == person.name

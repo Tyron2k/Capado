@@ -1052,7 +1052,7 @@
     "handoverMoves": "Verschobene Arbeitspakete",
     "handoverNoMoves": "Keine geänderten Planzeiträume bei bestehenden Arbeitspaketen.",
     "handoverCapacity": "Aufgelöste Kapazitätskonflikte im damaligen Zeitraum",
-    "handoverUnknownCapacity": "Dieser Planstand enthält keine vergleichbaren historischen Konfliktdaten.",
+    "handoverUnknownCapacity": "Kapazitätskonflikte sind für diese Planstände nicht verlässlich vergleichbar.",
     "handoverNoClearedCapacity": "Keine aufgelösten Kapazitätskonflikte im damaligen Zeitraum erkannt.",
     "handoverCapacityScope": "Vergleicht erkannte Konflikte im damaligen Zeitraum je Ressource. Konflikte können zu anderen Zeiten weiter bestehen.",
     "driftAgainst": "Abweichung gegenüber „{name}\"",

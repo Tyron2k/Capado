@@ -1052,7 +1052,7 @@
     "handoverMoves": "Rescheduled work packages",
     "handoverNoMoves": "No changes to the planned dates of existing work packages.",
     "handoverCapacity": "Cleared capacity conflicts in the original window",
-    "handoverUnknownCapacity": "This baseline has no comparable historical conflict data.",
+    "handoverUnknownCapacity": "Capacity conflicts cannot be reliably compared for these plans.",
     "handoverNoClearedCapacity": "No cleared capacity conflict windows detected.",
     "handoverCapacityScope": "Compares detected conflicts per resource in the original window. Conflicts may still exist at other times.",
     "driftAgainst": "Drift against \"{name}\"",
