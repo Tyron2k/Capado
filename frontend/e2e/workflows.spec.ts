@@ -21,7 +21,9 @@ async function login(page: Page, email = 'editor@example.test') {
   await page.getByLabel(/^Password/).fill('browser-tests-only')
   const response = page.waitForResponse(r => r.url().endsWith('/api/auth/login') && r.request().method() === 'POST')
   await page.getByRole('button', { name: 'Sign In', exact: true }).click()
-  const body = await (await response).json() as { access_token: string }
+  const loginResponse = await response
+  expect(loginResponse.status(), 'Test login must succeed before checking the redirect').toBe(200)
+  const body = await loginResponse.json() as { access_token: string }
   await expect(page).toHaveURL('/')
   return body.access_token
 }
@@ -126,11 +128,13 @@ test('editor without project scope creates a project and package, checks overvie
   let dialog = page.getByRole('dialog')
   await dialog.getByLabel(/^Name/).pressSequentially('Browser created project')
   await dates(dialog)
+  await page.context().clearCookies({ name: 'refresh_token' })
   const creation = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/projects')
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   const created = await creation
   expect(created.status()).toBe(201)
   const projectId = ((await created.json()) as { id: string }).id
+  await expect(page).toHaveURL('/projects')
   await expect(dialog).toBeHidden()
   const me = await request.get('/api/users/me', { headers: editorHeaders })
   expect(me.status()).toBe(200)

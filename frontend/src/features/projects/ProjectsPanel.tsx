@@ -36,7 +36,7 @@ export function ProjectsPanel() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { canEditProject, canWrite } = usePermissions()
-  const { user, refresh } = useAuth()
+  const { user, refreshScopes } = useAuth()
   const [modalOpen, setModalOpen] = useState(false)
   const [editingProject, setEditingProject] = useState<Project | null>(null)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
@@ -256,8 +256,8 @@ export function ProjectsPanel() {
         message: editingProject ? t('projects.projectUpdated') : t('projects.projectCreated'),
         color: 'green',
       })
-      // The backend grants access atomically; refresh the editor's local permission scopes.
-      if (!editingProject && user?.role === 'editor') await refresh()
+      // The backend grants access atomically. Read the updated scopes with the current token.
+      if (!editingProject && user?.role === 'editor') await refreshScopes().catch(() => undefined)
       setModalOpen(false)
       setEditingProject(null)
       await invalidateProjects()

@@ -3,7 +3,7 @@ import type { ApiBody, ApiResponse } from './contracts'
 import type { components } from './generated/schema'
 
 /**
- * API client functions for user management (admin only).
+ * API client functions for user profiles and administration.
  */
 
 import apiClient from './client'
@@ -17,6 +17,11 @@ export type UserUpdateData = components['schemas']['UserUpdateRequest']
 type UsersListResponse = components['schemas']['UserListResponse']
 
 const BASE_PATH = '/api/users'
+
+export async function getCurrentUser(): Promise<User> {
+  const response = await apiClient.get<ApiResponse<'/api/users/me', 'get'>>(`${BASE_PATH}/me`)
+  return response.data
+}
 
 /** Fetch paginated list of all users (admin only). */
 export async function getUsers(skip = 0, limit = 50): Promise<UsersListResponse> {
