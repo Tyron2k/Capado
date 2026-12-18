@@ -199,3 +199,54 @@ class TestDiffSnapshots:
         assert [(d.entity_type, d.entity_id) for d in first.added] == [
             (d.entity_type, d.entity_id) for d in second.added
         ]
+
+
+def test_handover_reports_only_new_known_commitment_risks_and_existing_moves():
+    project = ("projects", A1)
+    job = ("work_packages", WP)
+    old = {
+        project: {
+            "name": "Fixture project",
+            "committed_delivery_date": "2026-06-05",
+            "end_date": "2026-06-04",
+        },
+        job: {
+            "name": "Fixture package",
+            "project_id": str(A1),
+            "start_date": "2026-06-01",
+            "end_date": "2026-06-04",
+        },
+    }
+    new = {
+        project: old[project],
+        job: {**old[job], "end_date": "2026-06-06"},
+        ("work_packages", A2): old[job],
+    }
+    summary = diff_snapshots(old, new).handover
+    assert [risk.name for risk in summary.new_commitment_risks] == ["Fixture project"]
+    assert summary.new_commitment_risks[0].planned_end == date(2026, 6, 6)
+    assert [move.name for move in summary.moved_work_packages] == ["Fixture package"]
+    assert summary.moved_work_packages[0].previous_end == date(2026, 6, 4)
+    assert not diff_snapshots(new, new).handover.new_commitment_risks
+    legacy = {**old, project: {"name": "Fixture project", "end_date": "2026-06-04"}}
+    unknown = diff_snapshots(legacy, new).handover
+    assert unknown.unassessed_commitments == 1
+    assert not unknown.new_commitment_risks
+
+
+def test_handover_capacity_requires_compatible_evidence_and_no_overlap():
+    from app.services.baseline_handover import CapacityPeriod, summarize_capacity
+
+    old = CapacityPeriod(
+        resource_id=A1,
+        cause="booking_overlap",
+        start_date=date(2026, 6, 1),
+        end_date=date(2026, 6, 5),
+    )
+    overlap = old.model_copy(update={"start_date": date(2026, 6, 5)})
+    names = {A1: "Fixture crane"}
+    assert summarize_capacity(None, [], names) is None
+    assert summarize_capacity([old], [overlap], names) == []
+    assert summarize_capacity([old], [], {}) == []
+    cleared = summarize_capacity([old], [], names)
+    assert cleared and cleared[0].resource_name == "Fixture crane"

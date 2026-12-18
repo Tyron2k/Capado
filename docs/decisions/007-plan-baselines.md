@@ -133,3 +133,14 @@ Appended rather than edited, for the reason given in ADR-006's note of the same 
   The Retention section earlier in this ADR already described the period as disabled by default; that
   and the consequence line were written at different times and read as a contradiction. They are not
   one: the mechanism exists, the pruning is off.
+
+- **Planning handover.** Compare a named baseline to see rescheduled work
+  packages and new misses of committed delivery dates in the stored schedule.
+  These dates are not a forecast and do not use a reconstruction of past
+  calendars or dependencies. For baselines created with the handover feature,
+  one versioned entry records detected capacity windows (resource IDs,
+  dates and causes, not names). This is comparison evidence, not plan drift.
+  A window is clear only if its resource still exists and no currently detected
+  conflict overlaps the old window. This does not claim that later conflicts
+  were solved or that the original cause was fixed. Without saved evidence
+  the comparison reports the capacity history as unavailable.

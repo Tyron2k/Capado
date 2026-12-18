@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from pydantic import ValidationError
+from sqlalchemy import select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exceptions import BusinessRuleError, NotFoundError
@@ -20,6 +21,16 @@ from app.models.assignment import Assignment
 from app.models.base import column_values
 from app.models.baseline import BASELINE_ENTITY_TYPES, Baseline, BaselineEntry
 from app.models.project import Project, WorkPackage
+from app.models.resource import InfrastructureResource, PersonalResource
+from app.services.baseline_handover import (
+    CAPACITY_EVIDENCE,
+    CapacityEvidence,
+    CapacityPeriod,
+    Handover,
+    summarize_capacity,
+    summarize_schedule,
+)
+from app.services.conflict_service import ConflictService
 
 # Bookkeeping columns are excluded from the payload: they change on every write and
 # would report a row as drifted when nothing about the plan moved.
@@ -44,6 +55,7 @@ class BaselineDiff:
     the answer rather than a problem with the comparison.
     """
 
+    handover: Handover
     added: list[EntityDiff] = field(default_factory=list)
     removed: list[EntityDiff] = field(default_factory=list)
     changed: list[EntityDiff] = field(default_factory=list)
@@ -107,7 +119,7 @@ def diff_snapshots(
         identical payload appears nowhere, so an unchanged plan yields an empty
         diff rather than a list of everything.
     """
-    result = BaselineDiff()
+    result = BaselineDiff(handover=summarize_schedule(baseline, current))
 
     for key in current.keys() - baseline.keys():
         entity_type, entity_id = key
@@ -162,6 +174,29 @@ class BaselineService:
                 snapshot[(entity_type, obj.id)] = snapshot_payload(obj)
         return snapshot
 
+    async def _capacity_evidence(self) -> tuple[list[CapacityPeriod], dict[UUID, str]]:
+        """Read detected conflicts, not an on-demand recomputation of the plan."""
+        names = {
+            row.id: row.name
+            for row in await self.session.execute(
+                union_all(
+                    select(PersonalResource.id, PersonalResource.name),
+                    select(InfrastructureResource.id, InfrastructureResource.name),
+                )
+            )
+        }
+        windows = [
+            CapacityPeriod(
+                resource_id=row.resource_id,
+                cause=row.cause,
+                start_date=row.start_date,
+                end_date=row.end_date,
+            )
+            for row in await ConflictService(self.session).get_all_conflicts()
+            if row.resource_id in names
+        ]
+        return windows, names
+
     async def list_baselines(self) -> list[Baseline]:
         """All baselines, newest first."""
         result = await self.session.execute(
@@ -204,6 +239,16 @@ class BaselineService:
                 )
             )
 
+        windows, _ = await self._capacity_evidence()
+        self.session.add(
+            BaselineEntry(
+                baseline_id=baseline.id,
+                entity_type=CAPACITY_EVIDENCE,
+                entity_id=baseline.id,
+                payload=CapacityEvidence(windows=windows).model_dump(mode="json"),
+            )
+        )
+
         await self.session.commit()
         await self.session.refresh(baseline)
         return baseline, len(live)
@@ -235,7 +280,20 @@ class BaselineService:
             (entry.entity_type, entry.entity_id): entry.payload
             for entry in result.scalars().all()
         }
-        return diff_snapshots(frozen, await self._live_snapshot())
+        evidence = frozen.pop((CAPACITY_EVIDENCE, baseline_id), None)
+        diff = diff_snapshots(frozen, await self._live_snapshot())
+        if evidence is not None:
+            try:
+                saved = CapacityEvidence.model_validate(evidence)
+            except ValidationError:
+                return (
+                    diff  # Missing or incompatible evidence is not a clean comparison.
+                )
+            live, resources = await self._capacity_evidence()
+            diff.handover.cleared_capacity_windows = summarize_capacity(
+                saved.windows, live, resources
+            )
+        return diff
 
     async def delete_baseline(self, baseline_id: UUID) -> None:
         """Delete a baseline and its entries.

@@ -3926,6 +3926,7 @@ export interface components {
             baseline_id: string;
             /** Changed */
             changed: components["schemas"]["EntityDiffResponse"][];
+            handover: components["schemas"]["Handover"];
             /** Has Drift */
             has_drift: boolean;
             /** Removed */
@@ -4045,6 +4046,30 @@ export interface components {
             start_date: string;
         };
         /**
+         * CapacityWindow
+         * @description A past conflict window with the current resource label.
+         */
+        CapacityWindow: {
+            cause: components["schemas"]["ConflictCause"];
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /**
+             * Resource Id
+             * Format: uuid
+             */
+            resource_id: string;
+            /** Resource Name */
+            resource_name: string;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+        };
+        /**
          * ChangePasswordRequest
          * @description Request body for POST /api/auth/change-password.
          */
@@ -4081,6 +4106,29 @@ export interface components {
             planned_end: string;
             /** Working Days Short */
             working_days_short: number;
+        };
+        /**
+         * CommitmentRisk
+         * @description A newly missed commitment in the stored planned dates.
+         */
+        CommitmentRisk: {
+            /**
+             * Commitment
+             * Format: date
+             */
+            commitment: string;
+            /** Name */
+            name: string;
+            /**
+             * Planned End
+             * Format: date
+             */
+            planned_end: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
         };
         /**
          * ConflictAssignmentInfo
@@ -4595,6 +4643,20 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * Handover
+         * @description A summary with explicit gaps where past evidence is unavailable.
+         */
+        Handover: {
+            /** Cleared Capacity Windows */
+            cleared_capacity_windows: components["schemas"]["CapacityWindow"][] | null;
+            /** Moved Work Packages */
+            moved_work_packages: components["schemas"]["WorkPackageMove"][];
+            /** New Commitment Risks */
+            new_commitment_risks: components["schemas"]["CommitmentRisk"][];
+            /** Unassessed Commitments */
+            unassessed_commitments: number;
         };
         /**
          * HolidayCreate
@@ -6732,6 +6794,41 @@ export interface components {
         WorkPackageDependencyUpdate: {
             /** Lag Working Days */
             lag_working_days: number;
+        };
+        /**
+         * WorkPackageMove
+         * @description One existing work package with a changed planned date window.
+         */
+        WorkPackageMove: {
+            /** Name */
+            name: string;
+            /**
+             * Planned End
+             * Format: date
+             */
+            planned_end: string;
+            /**
+             * Planned Start
+             * Format: date
+             */
+            planned_start: string;
+            /**
+             * Previous End
+             * Format: date
+             */
+            previous_end: string;
+            /**
+             * Previous Start
+             * Format: date
+             */
+            previous_start: string;
+            /** Project Name */
+            project_name: string | null;
+            /**
+             * Work Package Id
+             * Format: uuid
+             */
+            work_package_id: string;
         };
         /**
          * WorkPackageReadiness

@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_session
 from app.models.user import User
 from app.schemas import ResponseModel
+from app.services.baseline_handover import Handover
 from app.services.baseline_service import BaselineDiff, BaselineService, EntityDiff
 from app.services.permissions import get_current_user, require_admin
 
@@ -71,6 +72,7 @@ class BaselineDiffResponse(ResponseModel):
 
     baseline_id: UUID
     has_drift: bool
+    handover: Handover
     added: list[EntityDiffResponse]
     removed: list[EntityDiffResponse]
     changed: list[EntityDiffResponse]
@@ -88,6 +90,7 @@ def _diff_response(baseline_id: UUID, diff: BaselineDiff) -> BaselineDiffRespons
     return BaselineDiffResponse(
         baseline_id=baseline_id,
         has_drift=diff.has_drift,
+        handover=diff.handover,
         added=[_entity(d) for d in diff.added],
         removed=[_entity(d) for d in diff.removed],
         changed=[_entity(d) for d in diff.changed],
