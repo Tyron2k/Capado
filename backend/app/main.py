@@ -29,6 +29,7 @@ from app.routers import (
     maintenance,
     me,
     oidc,
+    planning_scenarios,
     projects,
     reports,
     resources,
@@ -123,6 +124,7 @@ def _create_app(*, api_only: bool = False) -> FastAPI:
     app.include_router(absences.router, prefix="/api")
     app.include_router(projects.router, prefix="/api")
     app.include_router(assignments.router, prefix="/api")
+    app.include_router(planning_scenarios.router, prefix="/api")
     app.include_router(capacity.router, prefix="/api")
     app.include_router(conflicts.router, prefix="/api")
     app.include_router(dashboard.router, prefix="/api")
