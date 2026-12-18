@@ -146,3 +146,22 @@ Appended rather than edited, for the reason given in ADR-006's note of the same 
   currently computed conflict overlaps the old window. This does not claim that later conflicts
   were solved or that the original cause was fixed. Without saved evidence, or when the calculation exceeds its supported bounds,
   the comparison reports capacity changes as unavailable.
+
+  The optional capacity calculation has a deterministic work budget across all
+  included resources: 2,000,000 estimated booking units and 4,000,000 calendar
+  lookup units. Personnel counts include the number of booked intervals times
+  the distinct boundary spans and the potential active IDs on each day. Machine
+  counts include the potential sort of overlapping assignment IDs plus the days
+  per booking, with a separate calendar allowance for availability and DST
+  checks. Additional limits bound the work envelope, capacity input lists,
+  calendar query rows and persisted capacity periods. The read-only schedule
+  comparison still runs as before; exceeding a capacity limit never counts as
+  evidence that a conflict has cleared.
+
+  To reproduce a synthetic dense personal workload, run
+  `uv run python -m tests.benchmark_baseline_capacity` from `backend/`. On an
+  Apple Silicon development Mac the 100 / 475 / 1,500 overlapping booking
+  cases estimated 79,900 / 1,804,525 / 17,998,500 units. Median unguarded conflict
+  computation took about 13 / 411 / 3,114 ms, respectively; the largest case is
+  declined by the capacity preflight (about 1 ms in that run). These timings
+  explain the cutoff but are not part of the production decision.

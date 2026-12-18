@@ -1,14 +1,18 @@
 """A read-only handover from a frozen schedule and recorded capacity evidence."""
 
+from bisect import bisect_right
 from datetime import date
 from typing import Any
 from uuid import UUID
+
+from pydantic import Field
 
 from app.models.conflict import ConflictCause
 from app.schemas import ResponseModel
 
 Snapshot = dict[tuple[str, UUID], dict[str, Any]]
 CAPACITY_EVIDENCE = "handover_capacity_v1"
+MAX_CAPACITY_PERIODS = 10_000
 
 
 class CommitmentRisk(ResponseModel):
@@ -50,7 +54,7 @@ class CapacityWindow(CapacityPeriod):
 class CapacityEvidence(ResponseModel):
     """The versioned conflict evidence stored alongside schedule entries."""
 
-    windows: list[CapacityPeriod]
+    windows: list[CapacityPeriod] = Field(max_length=MAX_CAPACITY_PERIODS)
 
 
 class Handover(ResponseModel):
@@ -179,17 +183,35 @@ def summarize_capacity(
     by_resource: dict[UUID, list[CapacityPeriod]] = {}
     for row in current:
         by_resource.setdefault(row.resource_id, []).append(row)
-    cleared = [
-        CapacityWindow(
-            **row.model_dump(), resource_name=resource_names[row.resource_id]
+    # Index starts with prefix-max ends so nested periods cannot hide earlier
+    # overlaps, and dense saved/live lists do not create a quadratic comparison.
+    indexed: dict[UUID, tuple[list[date], list[date]]] = {}
+    for rid, periods in by_resource.items():
+        starts: list[date] = []
+        latest_ends: list[date] = []
+        for period in sorted(periods, key=lambda row: row.start_date):
+            starts.append(period.start_date)
+            latest_ends.append(
+                max(period.end_date, latest_ends[-1])
+                if latest_ends
+                else period.end_date
+            )
+        indexed[rid] = starts, latest_ends
+
+    cleared: list[CapacityWindow] = []
+    for row in baseline:
+        if row.resource_id not in resource_names:
+            continue
+        if row.resource_id in indexed:
+            starts, latest_ends = indexed[row.resource_id]
+            last = bisect_right(starts, row.end_date) - 1
+            if last >= 0 and latest_ends[last] >= row.start_date:
+                continue
+        cleared.append(
+            CapacityWindow(
+                **row.model_dump(), resource_name=resource_names[row.resource_id]
+            )
         )
-        for row in baseline
-        if row.resource_id in resource_names
-        and not any(
-            row.start_date <= live.end_date and live.start_date <= row.end_date
-            for live in by_resource.get(row.resource_id, [])
-        )
-    ]
     return sorted(
         cleared,
         key=lambda row: (row.start_date, row.resource_name, row.resource_id, row.cause),

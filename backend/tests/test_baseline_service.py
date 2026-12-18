@@ -255,8 +255,9 @@ def test_handover_capacity_requires_compatible_evidence_and_no_overlap():
 
 
 @pytest.mark.parametrize("cache_was_populated", [False, True])
+@pytest.mark.parametrize("over_budget", [False, True])
 async def test_handover_uses_plan_inputs_even_if_conflict_cache_is_stale(
-    db_session, cache_was_populated
+    db_session, cache_was_populated, over_budget, monkeypatch
 ):
     from app.models.calendar import WorkWeekProfile
     from app.models.conflict import Conflict
@@ -311,6 +312,70 @@ async def test_handover_uses_plan_inputs_even_if_conflict_cache_is_stale(
     assert unchanged.handover.cleared_capacity_windows == []
     await db_session.delete(bookings[0])
     await db_session.commit()
+    # One single-day booking needs exactly four estimated work units.
+    monkeypatch.setattr(
+        "app.services.baseline_service.MAX_CAPACITY_BOOKING_WORK",
+        3 if over_budget else 4,
+    )
     resolved = await service.diff(baseline.id)
+    if over_budget:
+        assert resolved.handover.cleared_capacity_windows is None
+        # The schedule diff remains available and an over-budget freeze is not proof of no conflicts.
+        assert resolved.has_drift
+        newer, _ = await service.create_baseline("Not assessed")
+        monkeypatch.setattr(
+            "app.services.baseline_service.MAX_CAPACITY_BOOKING_WORK", 3
+        )
+        assert (await service.diff(newer.id)).handover.cleared_capacity_windows is None
+        return
     assert resolved.handover.cleared_capacity_windows
     assert resolved.handover.cleared_capacity_windows[0].resource_name == person.name
+
+
+def test_capacity_budget_counts_distinct_personnel_boundaries_and_active_ids():
+    from app.services.baseline_capacity_budget import estimate_booking_work
+
+    def june(day):
+        return date(2026, 6, day)
+
+    consecutive = [(june(1), june(3)), (june(2), june(4)), (june(3), june(5))]
+    duplicates = [(june(1), june(5))] * 3
+
+    assert estimate_booking_work(consecutive, ResourceType.personal) == 3 * (5 + 3 * 5)
+    assert estimate_booking_work(duplicates, ResourceType.personal) == 3 * (1 + 3 * 5)
+
+
+def test_capacity_budget_counts_long_machine_bookings_and_dense_overlap_sorting():
+    from app.services.baseline_capacity_budget import estimate_booking_work
+
+    spans = [(date(2026, 6, 1), date(2026, 6, 7))] * 2
+    assert estimate_booking_work(spans, ResourceType.infrastructure) == 4 * 2 * 2 + 14
+
+
+async def test_calendar_read_cap_rejects_truncation_at_limit_plus_one(db_session):
+    from app.models.calendar import WorkWeekProfile
+    from app.services.working_time_service import CalendarReadLimit, WorkingTimeService
+
+    db_session.add_all([WorkWeekProfile(name="One"), WorkWeekProfile(name="Two")])
+    await db_session.commit()
+    day = date(2026, 6, 1)
+    await WorkingTimeService(db_session, max_rows_per_query=2).prepare([], day, day)
+    with pytest.raises(CalendarReadLimit):
+        await WorkingTimeService(db_session, max_rows_per_query=1).prepare([], day, day)
+
+
+def test_capacity_nested_live_windows_keep_overlapping_old_period_unresolved():
+    from app.services.baseline_handover import CapacityPeriod, summarize_capacity
+
+    def period(start, end):
+        return CapacityPeriod(
+            resource_id=A1,
+            cause="booking_overlap",
+            start_date=date(2026, 6, start),
+            end_date=date(2026, 6, end),
+        )
+
+    assert (
+        summarize_capacity([period(8, 8)], [period(1, 8), period(4, 5)], {A1: "Crane"})
+        == []
+    )

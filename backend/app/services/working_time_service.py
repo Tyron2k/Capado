@@ -37,10 +37,11 @@ distinction carries real weight:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, datetime, time, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.absence import Absence, AbsenceStatus
@@ -87,6 +88,10 @@ def minutes_to_percent(minutes: int) -> float:
     return minutes / NORMATIVE_DAY_MINUTES * 100.0
 
 
+class CalendarReadLimit(Exception):
+    """The caller's optional calendar read budget was exceeded."""
+
+
 class WorkingTimeService:
     """Resolve calendar, available and demand minutes for resources.
 
@@ -96,9 +101,10 @@ class WorkingTimeService:
     ``ConflictService`` and the dashboard's weekly aggregation affordable.
     """
 
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, *, max_rows_per_query: int | None = None):
         """Initialize with a database session and empty caches."""
         self.session = session
+        self._max_rows_per_query = max_rows_per_query
         self._default_profile: WorkWeekProfile | None = None
         self._profiles: dict[UUID, WorkWeekProfile] = {}
         self._bindings: dict[UUID, list[ResourceWorkProfile]] = {}
@@ -125,6 +131,35 @@ class WorkingTimeService:
             await self._load_holidays(start, end)
         self._prepared = True
 
+    def _limit[*Ts](self, statement: Select[*Ts]) -> Select[*Ts]:
+        limit = self._max_rows_per_query
+        return statement if limit is None else statement.limit(limit + 1)
+
+    def _checked[T](self, rows: Sequence[T]) -> Sequence[T]:
+        limit = self._max_rows_per_query
+        if limit is not None and len(rows) > limit:
+            raise CalendarReadLimit
+        return rows
+
+    def conflict_lookup_work(self, resource_id: UUID, personal: bool) -> int:
+        """Conservative per-day scan estimate for optional handover conflict checks."""
+        if personal:
+            chain = self._group_chain(resource_id)
+            profiles = (
+                1
+                + len(chain)
+                + len(self._bindings.get(resource_id, ()))
+                + sum(len(self._group_bindings.get(group_id, ())) for group_id in chain)
+            )
+            return 2 * profiles + len(self._absences.get(resource_id, ()))
+        windows = len(self._windows.get(resource_id, ()))
+        if not windows:
+            return 0
+        # The DST path checks each actual minute against up to two sets of
+        # windows, so count both the sort and a conservative day of minute checks.
+        candidates = 2 * windows
+        return candidates * (2 * MINUTES_PER_DAY + candidates.bit_length())
+
     async def _load_group_hierarchy(self) -> None:
         """Parent links for resource groups, so a binding can be inherited.
 
@@ -132,17 +167,17 @@ class WorkingTimeService:
         limit, and walking them per resource would cost a query per level.
         """
         result = await self.session.execute(
-            select(ResourceGroup.id, ResourceGroup.parent_id)
+            self._limit(select(ResourceGroup.id, ResourceGroup.parent_id))
         )
-        for group_id, parent_id in result.all():
+        for group_id, parent_id in self._checked(result.all()):
             self._group_parent[group_id] = parent_id
 
     async def _load_windows(self, resource_ids: list[UUID]) -> None:
         statement = select(InfrastructureAvailabilityWindow).where(
             InfrastructureAvailabilityWindow.resource_id.in_(resource_ids)
         )
-        result = await self.session.execute(statement)
-        for window in result.scalars().all():
+        result = await self.session.execute(self._limit(statement))
+        for window in self._checked(result.scalars().all()):
             self._windows.setdefault(window.resource_id, []).append(window)
 
     @classmethod
@@ -169,6 +204,7 @@ class WorkingTimeService:
         """
         service = cls.__new__(cls)
         service.session = None  # type: ignore[assignment]
+        service._max_rows_per_query = None
         service._default_profile = default_profile
         service._profiles = profiles or {}
         service._bindings = bindings or {}
@@ -183,8 +219,8 @@ class WorkingTimeService:
         return service
 
     async def _load_profiles(self) -> None:
-        result = await self.session.execute(select(WorkWeekProfile))
-        for profile in result.scalars().all():
+        result = await self.session.execute(self._limit(select(WorkWeekProfile)))
+        for profile in self._checked(result.scalars().all()):
             self._profiles[profile.id] = profile
             if profile.is_default:
                 self._default_profile = profile
@@ -193,8 +229,8 @@ class WorkingTimeService:
         statement = select(ResourceWorkProfile).where(
             ResourceWorkProfile.resource_id.in_(resource_ids)
         )
-        result = await self.session.execute(statement)
-        for binding in result.scalars().all():
+        result = await self.session.execute(self._limit(statement))
+        for binding in self._checked(result.scalars().all()):
             if binding.resource_id is not None:
                 self._bindings.setdefault(binding.resource_id, []).append(binding)
 
@@ -203,8 +239,8 @@ class WorkingTimeService:
         group_statement = select(ResourceWorkProfile).where(
             ResourceWorkProfile.group_id.is_not(None)
         )
-        group_result = await self.session.execute(group_statement)
-        for binding in group_result.scalars().all():
+        group_result = await self.session.execute(self._limit(group_statement))
+        for binding in self._checked(group_result.scalars().all()):
             if binding.group_id is not None:
                 self._group_bindings.setdefault(binding.group_id, []).append(binding)
 
@@ -213,8 +249,8 @@ class WorkingTimeService:
             statement = select(model.id, model.site_id, model.group_id).where(
                 model.id.in_(resource_ids)
             )
-            result = await self.session.execute(statement)
-            for resource_id, site_id, group_id in result.all():
+            result = await self.session.execute(self._limit(statement))
+            for resource_id, site_id, group_id in self._checked(result.all()):
                 self._site_of_resource[resource_id] = site_id
                 self._group_of_resource[resource_id] = group_id
 
@@ -226,14 +262,21 @@ class WorkingTimeService:
             Absence.start_date <= end,
             Absence.end_date >= start,
         )
-        result = await self.session.execute(statement)
-        for absence in result.scalars().all():
+        result = await self.session.execute(self._limit(statement))
+        for absence in self._checked(result.scalars().all()):
             self._absences.setdefault(absence.resource_id, []).append(absence)
 
     async def _load_holidays(self, start: date, end: date) -> None:
         statement = select(Holiday).where(Holiday.day >= start, Holiday.day <= end)
-        result = await self.session.execute(statement)
-        for holiday in result.scalars().all():
+        if self._max_rows_per_query is not None:
+            site_ids = {
+                rid for rid in self._site_of_resource.values() if rid is not None
+            }
+            if not site_ids:
+                return
+            statement = statement.where(Holiday.site_id.in_(site_ids))
+        result = await self.session.execute(self._limit(statement))
+        for holiday in self._checked(result.scalars().all()):
             self._holidays[(holiday.site_id, holiday.day)] = holiday.working_minutes
 
     # ------------------------------------------------------------- accessors

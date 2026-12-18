@@ -23,9 +23,11 @@ from app.models.assignment import Assignment
 from app.models.base import column_values
 from app.models.baseline import BASELINE_ENTITY_TYPES, Baseline, BaselineEntry
 from app.models.project import Project, WorkPackage
-from app.models.resource import InfrastructureResource, PersonalResource
+from app.models.resource import InfrastructureResource, PersonalResource, ResourceType
+from app.services.baseline_capacity_budget import estimate_booking_work
 from app.services.baseline_handover import (
     CAPACITY_EVIDENCE,
+    MAX_CAPACITY_PERIODS,
     CapacityEvidence,
     CapacityPeriod,
     Handover,
@@ -35,13 +37,18 @@ from app.services.baseline_handover import (
 )
 from app.services.conflict_service import ConflictService
 from app.services.unmet_requirements_service import assignment_span
-from app.services.working_time_service import WorkingTimeService
+from app.services.working_time_service import CalendarReadLimit, WorkingTimeService
 
 # Bookkeeping columns are excluded from the payload: they change on every write and
 # would report a row as drifted when nothing about the plan moved.
 # Keep freeze/compare bounded on unusually broad historical plans.
 MAX_CAPACITY_SPAN_DAYS = 3660
 MAX_CAPACITY_RESOURCE_DAYS = 366_000
+MAX_CAPACITY_BOOKING_WORK = 2_000_000
+MAX_CAPACITY_CALENDAR_WORK = 4_000_000
+MAX_CAPACITY_RESOURCES = 4000
+MAX_CAPACITY_ASSIGNMENTS = 20_000
+MAX_CAPACITY_CALENDAR_ROWS = 30_000
 
 IGNORED_FIELDS = frozenset({"created_at", "updated_at"})
 
@@ -190,10 +197,19 @@ class BaselineService:
         self, assignments: list[Assignment], restrict_to: set[UUID] | None = None
     ) -> tuple[list[CapacityPeriod] | None, dict[UUID, str]]:
         """Recompute evidence from plan inputs, never from a derived cache."""
+        if restrict_to is not None and len(restrict_to) > MAX_CAPACITY_RESOURCES:
+            return None, {}
         grouped: dict[UUID, list[Assignment]] = {}
+        assignment_count = 0
         for row in assignments:
             if restrict_to is None or row.resource_id in restrict_to:
                 grouped.setdefault(row.resource_id, []).append(row)
+                assignment_count += 1
+                if (
+                    assignment_count > MAX_CAPACITY_ASSIGNMENTS
+                    or len(grouped) > MAX_CAPACITY_RESOURCES
+                ):
+                    return None, {}
         ids = sorted(grouped if restrict_to is None else restrict_to)
         if not ids:
             return [], {}
@@ -218,27 +234,53 @@ class BaselineService:
         names = {rid: row.name for rid, row in resources.items()}
         spans: list[tuple[dt.date, dt.date]] = []
         resource_days = 0
+        booking_work = 0
+        calendar_days: dict[UUID, int] = {}
         for rid in resources.keys() & grouped.keys():
             bounds = [span for row in grouped[rid] if (span := assignment_span(row))]
             if not bounds:
                 continue
             start = min(pair[0] for pair in bounds)
             end = max(pair[1] for pair in bounds)
-            resource_days += (end - start).days + 1
+            days = (end - start).days + 1
+            resource_days += days
+            personal = isinstance(resources[rid], PersonalResource)
+            bucket = ResourceType.personal if personal else ResourceType.infrastructure
+            booking_work += estimate_booking_work(bounds, bucket)
+            if booking_work > MAX_CAPACITY_BOOKING_WORK:
+                return None, names
+            calendar_days[rid] = (
+                days
+                if personal
+                else sum((last - first).days + 1 for first, last in bounds)
+            )
             spans.append((start, end))
         if not spans:
             return [], names
         start = min(pair[0] for pair in spans)
         end = max(pair[1] for pair in spans)
         if (
-            end == dt.date.max
+            start == dt.date.min
+            or end == dt.date.max
             or (end - start).days >= MAX_CAPACITY_SPAN_DAYS
             or resource_days > MAX_CAPACITY_RESOURCE_DAYS
         ):
             return None, names
 
-        working = WorkingTimeService(self.session)
-        await working.prepare(list(resources), start, end)
+        working = WorkingTimeService(
+            self.session, max_rows_per_query=MAX_CAPACITY_CALENDAR_ROWS
+        )
+        try:
+            await working.prepare(list(calendar_days), start, end)
+        except CalendarReadLimit:
+            return None, names
+        calendar_work = 0
+        for rid, days in calendar_days.items():
+            calendar_work += days * working.conflict_lookup_work(
+                rid, isinstance(resources[rid], PersonalResource)
+            )
+            if calendar_work > MAX_CAPACITY_CALENDAR_WORK:
+                return None, names
         engine = ConflictService.from_data(
             session=self.session,
             working_time=working,
@@ -248,6 +290,8 @@ class BaselineService:
         windows: list[CapacityPeriod] = []
         for rid in sorted(resources.keys() & grouped.keys()):
             for period in await engine.calculate_periods(rid):
+                if len(windows) >= MAX_CAPACITY_PERIODS:
+                    return None, names
                 windows.append(
                     CapacityPeriod(
                         resource_id=period.resource_id,
