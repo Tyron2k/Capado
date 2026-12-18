@@ -14,6 +14,7 @@ StartReason = Literal[
     "qualifications",
     "dependency",
     "lead_time",
+    "clock_change",
     "outside_window",
 ]
 
@@ -23,6 +24,9 @@ class ScenarioResource(BaseModel):
 
     id: UUID
     name: str
+
+
+JointCapacity = Literal["available", "insufficient", "unchecked"]
 
 
 class OutageImpact(BaseModel):
@@ -35,6 +39,7 @@ class OutageImpact(BaseModel):
     end_at: datetime
     commitment: date | None
     commitment_at_risk: bool
+    joint_capacity: JointCapacity
     replacements: list[ScenarioResource]
 
 

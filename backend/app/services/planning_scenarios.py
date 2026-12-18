@@ -22,6 +22,7 @@ from app.models.skill import (
 from app.models.work_package_requirement import WorkPackageRequirement
 from app.schemas.planning_readiness import PlanningWorkPackage
 from app.schemas.planning_scenarios import (
+    JointCapacity,
     OutageImpact,
     OutagePreview,
     RejectedStart,
@@ -270,6 +271,88 @@ async def _conflicts(
     )
 
 
+JOINT_BOOKING_LIMIT = 24
+JOINT_CHOICE_LIMIT = 4_000
+
+
+def _overlap(first: OutageImpact, second: OutageImpact) -> bool:
+    return first.start_at < second.end_at and second.start_at < first.end_at
+
+
+def _joint_capacity(bookings: list[OutageImpact]) -> JointCapacity:
+    """Return a proven result or unchecked when bounded exact search runs out."""
+    if len(bookings) > JOINT_BOOKING_LIMIT:
+        return "unchecked"
+    by_choices = sorted(bookings, key=lambda booking: len(booking.replacements))
+    occupied: dict[UUID, list[OutageImpact]] = defaultdict(list)
+    choices_left = JOINT_CHOICE_LIMIT
+
+    def check(index: int) -> JointCapacity:
+        nonlocal choices_left
+        if index == len(by_choices):
+            return "available"
+        booking = by_choices[index]
+        for machine in booking.replacements:
+            choices_left -= 1
+            if choices_left < 0:
+                return "unchecked"
+            existing = occupied[machine.id]
+            if any(_overlap(prior, booking) for prior in existing):
+                continue
+            existing.append(booking)
+            answer = check(index + 1)
+            existing.pop()
+            if answer != "insufficient":
+                return answer
+        return "insufficient"
+
+    return check(0)
+
+
+def _classify_joint_capacity(impacts: list[OutageImpact]) -> None:
+    """Check time clusters, splitting unrelated bookings before the exact search."""
+    ordered = sorted((i for i in impacts if i.replacements), key=lambda i: i.start_at)
+    cluster: list[OutageImpact] = []
+    end = None
+
+    def classify(group: list[OutageImpact]) -> None:
+        if len(group) > JOINT_BOOKING_LIMIT:
+            for impact in group:
+                impact.joint_capacity = "unchecked"
+            return
+        candidates = [
+            {machine.id for machine in impact.replacements} for impact in group
+        ]
+        pending = set(range(len(group)))
+        while pending:
+            component = [pending.pop()]
+            for index in component:
+                neighbors = {
+                    other
+                    for other in pending
+                    if candidates[index] & candidates[other]
+                    and _overlap(group[index], group[other])
+                }
+                pending.difference_update(neighbors)
+                component.extend(sorted(neighbors))
+            bookings = [group[index] for index in component]
+            status = _joint_capacity(bookings)
+            for impact in bookings:
+                impact.joint_capacity = status
+                if status == "insufficient" and impact.commitment is not None:
+                    impact.commitment_at_risk = True
+
+    for impact in ordered:
+        if end is None or end <= impact.start_at:
+            classify(cluster)
+            cluster = []
+            end = impact.end_at
+        else:
+            end = max(end, impact.end_at)
+        cluster.append(impact)
+    classify(cluster)
+
+
 async def machine_outage(
     session: AsyncSession, resource_id: UUID, start: date, end: date
 ) -> OutagePreview:
@@ -384,26 +467,18 @@ async def machine_outage(
                 start_at=slot_start,
                 end_at=slot_end,
                 commitment=project.committed_delivery_date,
-                # No delay is computed. Uncovered slots or independent choices that may
-                # compete for the same machine are exposure, not a predicted late date.
+                # The flag is exposure, not a predicted late date.
                 commitment_at_risk=project.committed_delivery_date is not None
                 and (
                     not replacements
                     or project.end_date > project.committed_delivery_date
                     or project.id in already_late
                 ),
+                joint_capacity="unchecked" if replacements else "insufficient",
                 replacements=replacements,
             )
         )
-    for impact in impacts:
-        if impact.commitment and any(
-            other is not impact
-            and other.start_at < impact.end_at
-            and other.end_at > impact.start_at
-            and {m.id for m in other.replacements} & {m.id for m in impact.replacements}
-            for other in impacts
-        ):
-            impact.commitment_at_risk = True
+    _classify_joint_capacity(impacts)
     return OutagePreview(impacts=impacts)
 
 
@@ -413,6 +488,22 @@ def _shift_utc(instant: datetime | None, delta: timedelta) -> datetime | None:
     zone = planning_zone()
     wall = local_time(instant, zone).replace(tzinfo=None) + delta
     return local_wall_time_to_utc(wall, zone) if delta else instant
+
+
+def _shift_booking(booking: Assignment, delta: timedelta) -> Assignment:
+    start_at = _shift_utc(booking.start_at, delta)
+    end_at = _shift_utc(booking.end_at, delta)
+    if start_at is not None and end_at is not None:
+        assert booking.start_at is not None and booking.end_at is not None
+        if end_at - start_at != booking.end_at - booking.start_at:
+            raise ValueError("Clock shift changes elapsed booking duration")
+    return replace(
+        booking,
+        start_at=start_at,
+        end_at=end_at,
+        start_date=booking.start_date + delta if booking.start_date else None,
+        end_date=booking.end_date + delta if booking.end_date else None,
+    )
 
 
 async def start_options(
@@ -448,7 +539,7 @@ async def start_options(
     standard = await session.scalar(
         select(WorkWeekProfile).where(WorkWeekProfile.is_default)
     )
-    if not own or not evidence.requirements[wp.id] or standard is None:
+    if not own or standard is None:
         result.rejected.append(RejectedStart(start=earliest, reasons=["missing_plan"]))
         return result
 
@@ -530,19 +621,10 @@ async def start_options(
         if not reasons:
             delta = day - wp.start_date
             try:
-                shifted = [
-                    replace(
-                        a,
-                        start_date=a.start_date + delta if a.start_date else None,
-                        end_date=a.end_date + delta if a.end_date else None,
-                        start_at=_shift_utc(a.start_at, delta),
-                        end_at=_shift_utc(a.end_at, delta),
-                    )
-                    for a in own
-                ]
+                shifted = [_shift_booking(a, delta) for a in own]
             except ValueError:
                 result.rejected.append(
-                    RejectedStart(start=day, reasons=["machine_availability"])
+                    RejectedStart(start=day, reasons=["clock_change"])
                 )
                 continue
             if any(

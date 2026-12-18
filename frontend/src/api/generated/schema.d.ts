@@ -5045,6 +5045,11 @@ export interface components {
              * Format: date-time
              */
             end_at: string;
+            /**
+             * Joint Capacity
+             * @enum {string}
+             */
+            joint_capacity: "available" | "insufficient" | "unchecked";
             /** Project Name */
             project_name: string;
             /** Replacements */
@@ -5683,7 +5688,7 @@ export interface components {
          */
         RejectedStart: {
             /** Reasons */
-            reasons: ("missing_plan" | "not_working_day" | "personnel_capacity" | "machine_availability" | "qualifications" | "dependency" | "lead_time" | "outside_window")[];
+            reasons: ("missing_plan" | "not_working_day" | "personnel_capacity" | "machine_availability" | "qualifications" | "dependency" | "lead_time" | "clock_change" | "outside_window")[];
             /**
              * Start
              * Format: date

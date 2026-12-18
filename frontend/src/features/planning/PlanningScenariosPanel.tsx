@@ -167,6 +167,12 @@ export function PlanningScenariosPanel() {
                         })
                       : t('scenarios.noReplacement')}
                   </Text>
+                  {impact.joint_capacity === 'unchecked' && (
+                    <Text size="sm">{t('scenarios.jointUnchecked')}</Text>
+                  )}
+                  {impact.joint_capacity === 'insufficient' && impact.replacements.length > 0 && (
+                    <Text size="sm">{t('scenarios.jointInsufficient')}</Text>
+                  )}
                   {impact.commitment && (
                     <Badge color={impact.commitment_at_risk ? 'orange' : 'gray'} variant="light">
                       {t(impact.commitment_at_risk ? 'scenarios.risk' : 'scenarios.commitment', {
