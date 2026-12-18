@@ -10,7 +10,7 @@ description = "Capado backend service"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi==0.168.1",
+    "fastapi==0.168.3",
     "uvicorn[standard]==0.58.0",  # CLI entry point: uv run uvicorn app.main:app
     "asyncpg==0.32.0",  # Engine driver loaded via postgresql+asyncpg:// URI
     "sqlalchemy[asyncio]==2.1.10",
@@ -19,7 +19,7 @@ dependencies = [
     "bcrypt==5.1.0",
     "PyJWT==2.15.1",  # Imported as 'jwt' in app/services/auth_service.py
     "openpyxl==3.1.5",
-    "python-multipart==0.0.34",  # Required by FastAPI for UploadFile/Form parsing
+    "python-multipart==0.0.36",  # Required by FastAPI for UploadFile/Form parsing
     "httpx==0.29.0",  # HTTP client for OIDC token exchange and userinfo requests
     "pydantic-settings==2.16.4",  # BaseSettings for centralized app.config.settings
     "tzdata==2026.6",  # IANA zones, including in slim images without OS tzdata
@@ -125,7 +125,7 @@ dev = [
     # pytest-md-report was dropped: it silently stops producing any report from
     # pytest 8.4 on, and pytest-asyncio >= 1.0 requires pytest >= 8.4.
     "pytest-xdist>=3.8.0",  # Parallel test execution (addopts -n auto)
-    "ruff==0.17.7",  # Lint + format — must equal the rev in .pre-commit-config.yaml
+    "ruff==0.17.8",  # Lint + format — must equal the rev in .pre-commit-config.yaml
     "mypy==2.5.0",  # Type check — runs as its own CI job, see .github/workflows/ci.yml
     "types-openpyxl>=3.1.5",  # Stubs for the import/export workbook writers
 ]
