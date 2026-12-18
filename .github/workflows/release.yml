@@ -59,7 +59,7 @@ jobs:
       contents: read
       actions: read
       packages: write
-    uses: ./.github/workflows/publish-images.yml
+    uses: $/.github/workflows/publish-images.yml
     with:
       channel: release
       version: ${{ inputs.version }}
