@@ -5,11 +5,12 @@
 
 import { useRef, useState } from 'react'
 import type { ConflictFocus } from './conflictFocus'
-import { IconEye, IconList, IconSettings } from '@tabler/icons-react'
+import { IconEye, IconList, IconSettings, IconCalendarSearch } from '@tabler/icons-react'
 import { useTranslation } from '../../i18n'
 import { PageTabs } from '../../components/layout'
 import { AssignmentsPanel } from './AssignmentsPanel'
 import { PlanningOverviewPanel } from './PlanningOverviewPanel'
+import { PlanningScenariosPanel } from './PlanningScenariosPanel'
 import { PlanningAdminPanel } from './PlanningAdminPanel'
 
 export function PlanningPage() {
@@ -49,6 +50,12 @@ export function PlanningPage() {
               onClearFocus={() => setAssignmentFocus(null)}
             />
           ),
+        },
+        {
+          value: 'scenarios',
+          label: t('scenarios.tab'),
+          icon: IconCalendarSearch,
+          content: tab === 'scenarios' ? <PlanningScenariosPanel /> : null,
         },
         {
           value: 'admin',

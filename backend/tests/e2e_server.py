@@ -299,7 +299,15 @@ async def seed_planning_reference(scenario):
     async with async_session_factory() as session:
         plan = await _seed_plan(session)
         extra = None
-        if scenario == "staffing":
+        if scenario == "scenarios":
+            from app.models.project import Project
+
+            project = await session.get(Project, plan.package.project_id)
+            project.end_date = MONDAY + timedelta(days=30)
+            project.committed_delivery_date = project.end_date
+            for held in [*plan.crew_qualifications, plan.machine_qualification]:
+                held.valid_until = MONDAY + timedelta(days=20)
+        elif scenario == "staffing":
             await session.delete(plan.crew_bookings[1])
         elif scenario == "qualification":
             plan.crew_qualifications[0].level = 2

@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 const command = promisify(execFile)
 async function start(
   page: Page,
-  scenario: 'staffing' | 'machine' | 'qualification' | 'overnight' | 'replacement',
+  scenario: 'staffing' | 'machine' | 'qualification' | 'overnight' | 'replacement' | 'scenarios',
 ) {
   await command('uv', [
     '--directory',
@@ -366,4 +366,29 @@ test('combined planning: equipment alternatives never offer a person and apply w
     body: JSON.stringify(measure.result()),
     contentType: 'application/json',
   })
+})
+
+test('Planning previews an outage and finds a resource-feasible date without writing', async ({ page }) => {
+  await start(page, 'scenarios')
+  const writes: string[] = []
+  page.on('request', (request) => {
+    if (/\/(assignments|planning\/scenarios)(\/|\?)/.test(request.url()) && request.method() !== 'GET')
+      writes.push(request.method())
+  })
+  await page.getByRole('tab', { name: 'What-if' }).click()
+  await page.getByRole('combobox', { name: 'Machine' }).fill('Fictional crane')
+  await page.getByRole('option', { name: 'Fictional crane', exact: true }).click()
+  await page.getByLabel('Outage from').fill('2099-01-06')
+  await page.getByLabel('Outage through').fill('2099-01-06')
+  await page.getByRole('button', { name: 'Preview outage' }).click()
+  await expect(page.getByTestId('outage-preview')).toContainText('Fixture project · Fixture package')
+
+  await expect(page.getByTestId('outage-preview')).toContainText('Customer commitment at risk')
+
+  await page.getByRole('combobox', { name: 'Work package' }).fill('Fixture')
+  await page.getByRole('option', { name: 'Fixture project · Fixture package', exact: true }).click()
+  await page.getByLabel('Search from').fill('2099-01-05')
+  await page.getByRole('button', { name: 'Find start dates' }).click()
+  await expect(page.getByTestId('start-options')).toContainText('2099-01-05')
+  expect(writes).toEqual([])
 })
