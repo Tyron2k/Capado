@@ -126,11 +126,13 @@ test('editor without project scope creates a project and package, checks overvie
   let dialog = page.getByRole('dialog')
   await dialog.getByLabel(/^Name/).pressSequentially('Browser created project')
   await dates(dialog)
+  await page.context().clearCookies({ name: 'refresh_token' })
   const creation = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/projects')
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   const created = await creation
   expect(created.status()).toBe(201)
   const projectId = ((await created.json()) as { id: string }).id
+  await expect(page).toHaveURL('/projects')
   await expect(dialog).toBeHidden()
   const me = await request.get('/api/users/me', { headers: editorHeaders })
   expect(me.status()).toBe(200)

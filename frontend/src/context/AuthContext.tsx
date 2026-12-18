@@ -16,6 +16,7 @@ import {
 } from 'react'
 import { postLogin, postLogout, postRefresh, type UserInfo } from '../api/auth'
 import { setAuthInterceptorHandlers } from '../api/client'
+import { getCurrentUser } from '../api/users'
 
 /** Margin in milliseconds before token expiry to trigger refresh (60 seconds). */
 const REFRESH_MARGIN_MS = 60_000
@@ -36,6 +37,8 @@ interface AuthContextValue {
   logout: () => void
   /** Manually refresh the access token. */
   refresh: () => Promise<string | null>
+  /** Read the current permission scopes using the active session. */
+  refreshScopes: () => Promise<void>
   /** Clear the must_change_password flag on the current user. */
   clearMustChangePassword: () => void
 }
@@ -48,6 +51,7 @@ const AuthContext = createContext<AuthContextValue>({
   loginWithTokens: () => {},
   logout: () => {},
   refresh: () => Promise.resolve(null),
+  refreshScopes: () => Promise.resolve(),
   clearMustChangePassword: () => {},
 })
 
@@ -151,6 +155,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })
     return pending
   }, [scheduleRefresh])
+
+  const refreshScopes = useCallback(async () => {
+    const generation = refreshGenerationRef.current
+    const profile = await getCurrentUser()
+    if (generation !== refreshGenerationRef.current) return
+    setUser((current) => {
+      if (current?.id !== profile.id) return current
+      return {
+        ...current,
+        scopes: {
+          scope_group_ids: profile.scope_group_ids,
+          scope_project_ids: profile.scope_project_ids,
+        },
+      }
+    })
+  }, [])
 
   // Keep the ref in sync so the timer always calls the latest version
   useEffect(() => {
@@ -266,6 +286,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loginWithTokens,
       logout,
       refresh: refreshToken,
+      refreshScopes,
       clearMustChangePassword,
     }),
     [
@@ -276,6 +297,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loginWithTokens,
       logout,
       refreshToken,
+      refreshScopes,
       clearMustChangePassword,
     ],
   )

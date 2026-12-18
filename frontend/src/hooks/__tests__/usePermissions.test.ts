@@ -68,6 +68,7 @@ function mockUser(
     loginWithTokens: vi.fn(),
     logout: vi.fn(),
     refresh: vi.fn(),
+    refreshScopes: vi.fn(),
     clearMustChangePassword: vi.fn(),
   })
 }
