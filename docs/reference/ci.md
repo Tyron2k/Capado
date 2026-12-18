@@ -68,13 +68,12 @@ PostgreSQL migrations, browser tests, locked dependency audits and CodeQL. The P
 diff review has no comparison on a manual run; the Python and npm vulnerability audits still run.
 There is no new test pipeline and no full test rerun on every `main` push.
 
-`release.yml` refuses image publication unless that exact source SHA has a successful manual
-CI run and a successful **CI passed** job. The source must be in `main` history. The workflow
-resolves the release tag once and passes its immutable SHA to the image builder, so moving a tag
-cannot change the tested source between validation and build. It reuses the successful run,
-rather than paying for the same suite a second time during publication. Run history must remain
-available; a deleted validation requires another manual run. A failed gate can be rerun after
-validation succeeds, without republishing the GitHub release.
+Dispatch `release.yml` from `main` with that exact SHA, the release version, and
+its existing GitHub draft ID. The SHA must be in `main` history and have a successful
+manual CI run with a successful **CI passed** job. The workflow reuses the successful run and
+builds the exact SHA rather than resolving a mutable tag. It publishes the draft only after
+both exact GHCR tags are verified. If validation history is deleted, run manual CI again.
+Use **Re-run all jobs** for publication retries; see [publishing a release](../how-to/publishing-a-release.md).
 
 Every job sets `timeout-minutes`. GitHub otherwise lets a hung job run for six hours, delaying useful
 feedback and occupying runner capacity.

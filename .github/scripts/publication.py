@@ -400,6 +400,8 @@ def main():
                     "digests": digests,
                     "published_at": datetime.now(UTC).isoformat(),
                     "channel": channel,
+                    "run_id": os.environ["GITHUB_RUN_ID"],
+                    "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
                 },
                 indent=2,
             )
