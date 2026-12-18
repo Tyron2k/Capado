@@ -2,7 +2,7 @@
  * Unit tests for the PlanningPage thin wrapper component.
  *
  * Verifies:
- * - Renders a single PageTabs with correct title and 3 tabs
+ * - Renders a single PageTabs with correct title and 4 tabs
  * - Overview tab is shown by default
  * - PlanningOverviewPanel, AssignmentsPanel and PlanningAdminPanel are referenced in tabs
  */
@@ -65,11 +65,11 @@ describe('PlanningPage', () => {
     expect(heading).toHaveTextContent('planning.title')
   })
 
-  it('renders exactly 3 tabs', () => {
+  it('renders exactly 4 tabs', () => {
     renderWithProviders(<PlanningPage />)
 
     const tabs = screen.getAllByRole('tab')
-    expect(tabs).toHaveLength(3)
+    expect(tabs).toHaveLength(4)
   })
 
   it('renders Overview, Assignments and Admin tab labels', () => {
@@ -77,6 +77,7 @@ describe('PlanningPage', () => {
 
     expect(screen.getByRole('tab', { name: /planning\.tabOverview/i })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /planning\.tabAssignments/i })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /scenarios\.tab/i })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /admin\.title/i })).toBeInTheDocument()
   })
 

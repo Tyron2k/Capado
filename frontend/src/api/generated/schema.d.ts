@@ -1820,6 +1820,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/planning/scenarios/machine-outage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Machine Outage
+         * @description Check a hypothetical outage against current bookings.
+         */
+        get: operations["preview_machine_outage_api_planning_scenarios_machine_outage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/planning/scenarios/machines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Scenario Machines
+         * @description List existing infrastructure for the outage picker.
+         */
+        get: operations["list_scenario_machines_api_planning_scenarios_machines_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/planning/scenarios/start-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Start Options
+         * @description Check possible starts without changing bookings.
+         */
+        get: operations["preview_start_options_api_planning_scenarios_start_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/planning/scenarios/work-packages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Scenario Packages
+         * @description List current work packages for the start-date picker.
+         */
+        get: operations["list_scenario_packages_api_planning_scenarios_work_packages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/project-folders": {
         parameters: {
             query?: never;
@@ -4946,6 +5026,45 @@ export interface components {
             /** Time Zone */
             time_zone?: string | null;
         };
+        /**
+         * OutageImpact
+         * @description One affected booking and independently checked options.
+         */
+        OutageImpact: {
+            /**
+             * Assignment Id
+             * Format: uuid
+             */
+            assignment_id: string;
+            /** Commitment */
+            commitment: string | null;
+            /** Commitment At Risk */
+            commitment_at_risk: boolean;
+            /**
+             * End At
+             * Format: date-time
+             */
+            end_at: string;
+            /** Project Name */
+            project_name: string;
+            /** Replacements */
+            replacements: components["schemas"]["ScenarioResource"][];
+            /**
+             * Start At
+             * Format: date-time
+             */
+            start_at: string;
+            /** Work Package Name */
+            work_package_name: string;
+        };
+        /**
+         * OutagePreview
+         * @description Affected bookings, without a change to the live plan.
+         */
+        OutagePreview: {
+            /** Impacts */
+            impacts: components["schemas"]["OutageImpact"][];
+        };
         /** PaginatedResponse[AbsenceResponse] */
         PaginatedResponse_AbsenceResponse_: {
             /** Items */
@@ -5559,6 +5678,19 @@ export interface components {
             access_token: string;
         };
         /**
+         * RejectedStart
+         * @description Reasons a candidate date did not pass the checks.
+         */
+        RejectedStart: {
+            /** Reasons */
+            reasons: ("missing_plan" | "not_working_day" | "personnel_capacity" | "machine_availability" | "qualifications" | "dependency" | "lead_time" | "outside_window")[];
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+        };
+        /**
          * RequirementCreate
          * @description Request schema for a single skill requirement.
          */
@@ -6125,6 +6257,19 @@ export interface components {
             valid_until: string | null;
         };
         /**
+         * ScenarioResource
+         * @description Machine reference for picker and preview.
+         */
+        ScenarioResource: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /**
          * ScheduleNodeResponse
          * @description Where one work package sits in the schedule.
          */
@@ -6329,6 +6474,41 @@ export interface components {
             name: string;
             /** Resource Type */
             resource_type: string;
+        };
+        /**
+         * StartOption
+         * @description Feasible dates for the unchanged booking pattern.
+         */
+        StartOption: {
+            /** After Commitment */
+            after_commitment: boolean;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /** Outside Project Window */
+            outside_project_window: boolean;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+        };
+        /**
+         * StartOptions
+         * @description Bounded search result for one package.
+         */
+        StartOptions: {
+            /** Options */
+            options: components["schemas"]["StartOption"][];
+            /** Rejected */
+            rejected: components["schemas"]["RejectedStart"][];
+            /**
+             * Search End
+             * Format: date
+             */
+            search_end: string;
         };
         /**
          * TeamWeekResponse
@@ -9587,6 +9767,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_machine_outage_api_planning_scenarios_machine_outage_get: {
+        parameters: {
+            query: {
+                resource_id: string;
+                start: string;
+                end: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutagePreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_scenario_machines_api_planning_scenarios_machines_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScenarioResource"][];
+                };
+            };
+        };
+    };
+    preview_start_options_api_planning_scenarios_start_options_get: {
+        parameters: {
+            query: {
+                work_package_id: string;
+                earliest: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartOptions"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_scenario_packages_api_planning_scenarios_work_packages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanningWorkPackage"][];
                 };
             };
         };
