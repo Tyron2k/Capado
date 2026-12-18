@@ -33,6 +33,8 @@ def environment(url):
         "HOME": os.environ["HOME"],
         "PYTHONPATH": str(ROOT),
         "ENVIRONMENT": "test",
+        # All browser cases share one loopback client and one API process.
+        "AUTH_RATE_LIMIT_MAX_REQUESTS": "100",
         "DATABASE_URL": url,
         "JWT_SECRET_KEY": "capado-browser-tests-only-never-production-credentials",
         "CORS_ORIGINS": '["http://127.0.0.1:38600"]',
