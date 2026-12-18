@@ -12,6 +12,8 @@ from __future__ import annotations
 from datetime import date
 from uuid import UUID
 
+import pytest
+
 from app.models.assignment import Assignment
 from app.models.resource import ResourceType
 from app.services.baseline_service import (
@@ -199,3 +201,205 @@ class TestDiffSnapshots:
         assert [(d.entity_type, d.entity_id) for d in first.added] == [
             (d.entity_type, d.entity_id) for d in second.added
         ]
+
+
+def test_handover_reports_only_new_known_commitment_risks_and_existing_moves():
+    project = ("projects", A1)
+    job = ("work_packages", WP)
+    old = {
+        project: {
+            "name": "Fixture project",
+            "committed_delivery_date": "2026-06-05",
+            "end_date": "2026-06-04",
+        },
+        job: {
+            "name": "Fixture package",
+            "project_id": str(A1),
+            "start_date": "2026-06-01",
+            "end_date": "2026-06-04",
+        },
+    }
+    new = {
+        project: old[project],
+        job: {**old[job], "end_date": "2026-06-06"},
+        ("work_packages", A2): old[job],
+    }
+    summary = diff_snapshots(old, new).handover
+    assert [risk.name for risk in summary.new_commitment_risks] == ["Fixture project"]
+    assert summary.new_commitment_risks[0].planned_end == date(2026, 6, 6)
+    assert [move.name for move in summary.moved_work_packages] == ["Fixture package"]
+    assert summary.moved_work_packages[0].previous_end == date(2026, 6, 4)
+    assert not diff_snapshots(new, new).handover.new_commitment_risks
+    legacy = {**old, project: {"name": "Fixture project", "end_date": "2026-06-04"}}
+    unknown = diff_snapshots(legacy, new).handover
+    assert unknown.unassessed_commitments == 1
+    assert not unknown.new_commitment_risks
+
+
+def test_handover_capacity_requires_compatible_evidence_and_no_overlap():
+    from app.services.baseline_handover import CapacityPeriod, summarize_capacity
+
+    old = CapacityPeriod(
+        resource_id=A1,
+        cause="booking_overlap",
+        start_date=date(2026, 6, 1),
+        end_date=date(2026, 6, 5),
+    )
+    overlap = old.model_copy(update={"start_date": date(2026, 6, 5)})
+    names = {A1: "Fixture crane"}
+    assert summarize_capacity(None, [], names) is None
+    assert summarize_capacity([old], [overlap], names) == []
+    assert summarize_capacity([old], [], {}) == []
+    cleared = summarize_capacity([old], [], names)
+    assert cleared and cleared[0].resource_name == "Fixture crane"
+
+
+@pytest.mark.parametrize("cache_was_populated", [False, True])
+@pytest.mark.parametrize("over_budget", [False, True])
+async def test_handover_uses_plan_inputs_even_if_conflict_cache_is_stale(
+    db_session, cache_was_populated, over_budget, monkeypatch
+):
+    from app.models.calendar import WorkWeekProfile
+    from app.models.conflict import Conflict
+    from app.models.project import Project, WorkPackage
+    from app.models.resource import PersonalResource
+    from app.models.resource_group import ResourceGroup
+    from app.services.baseline_service import BaselineService
+
+    day = date(2026, 6, 1)
+    group = ResourceGroup(name="Team")
+    project = Project(name="Fixture", start_date=day, end_date=day)
+    db_session.add_all([group, project, WorkWeekProfile(name="Week", is_default=True)])
+    await db_session.flush()
+    person = PersonalResource(name="Fixture planner", group_id=group.id)
+    jobs = [
+        WorkPackage(name=name, project_id=project.id, start_date=day, end_date=day)
+        for name in ("One", "Two")
+    ]
+    db_session.add_all([person, *jobs])
+    await db_session.flush()
+    bookings = [
+        Assignment(
+            resource_id=person.id,
+            resource_type=ResourceType.personal,
+            work_package_id=job.id,
+            start_date=day,
+            end_date=day,
+            allocation_percent=100,
+        )
+        for job in jobs
+    ]
+    db_session.add_all(bookings)
+    await db_session.commit()
+    cached = Conflict(
+        resource_id=person.id,
+        resource_type=ResourceType.personal,
+        start_date=day,
+        end_date=day,
+        total_assigned_percent=200,
+        available_percent=100,
+    )
+    if cache_was_populated:
+        db_session.add(cached)
+        await db_session.commit()
+    service = BaselineService(db_session)
+    baseline, _ = await service.create_baseline("Before")
+    if cache_was_populated:
+        # Simulate cache lag independently of actual plan inputs.
+        await db_session.delete(cached)
+        await db_session.commit()
+    unchanged = await service.diff(baseline.id)
+    assert unchanged.handover.cleared_capacity_windows == []
+    await db_session.delete(bookings[0])
+    await db_session.commit()
+    # One single-day booking needs exactly four estimated work units.
+    monkeypatch.setattr(
+        "app.services.baseline_service.MAX_CAPACITY_BOOKING_WORK",
+        3 if over_budget else 4,
+    )
+    resolved = await service.diff(baseline.id)
+    if over_budget:
+        assert resolved.handover.cleared_capacity_windows is None
+        # The schedule diff remains available and an over-budget freeze is not proof of no conflicts.
+        assert resolved.has_drift
+        newer, _ = await service.create_baseline("Not assessed")
+        monkeypatch.setattr(
+            "app.services.baseline_service.MAX_CAPACITY_BOOKING_WORK", 3
+        )
+        assert (await service.diff(newer.id)).handover.cleared_capacity_windows is None
+        return
+    assert resolved.handover.cleared_capacity_windows
+    assert resolved.handover.cleared_capacity_windows[0].resource_name == person.name
+
+
+def test_capacity_budget_counts_distinct_personnel_boundaries_and_active_ids():
+    from app.services.baseline_capacity_budget import estimate_booking_work
+
+    def june(day):
+        return date(2026, 6, day)
+
+    consecutive = [(june(1), june(3)), (june(2), june(4)), (june(3), june(5))]
+    duplicates = [(june(1), june(5))] * 3
+
+    assert estimate_booking_work(consecutive, ResourceType.personal) == 3 * (5 + 3 * 5)
+    assert estimate_booking_work(duplicates, ResourceType.personal) == 3 * (1 + 3 * 5)
+
+
+def test_capacity_budget_counts_long_machine_bookings_and_dense_overlap_sorting():
+    from app.services.baseline_capacity_budget import estimate_booking_work
+
+    spans = [(date(2026, 6, 1), date(2026, 6, 7))] * 2
+    assert estimate_booking_work(spans, ResourceType.infrastructure) == 4 * 2 * 2 + 14
+
+
+async def test_calendar_read_cap_rejects_truncation_at_limit_plus_one(db_session):
+    from app.models.calendar import WorkWeekProfile
+    from app.services.working_time_service import CalendarReadLimit, WorkingTimeService
+
+    db_session.add_all([WorkWeekProfile(name="One"), WorkWeekProfile(name="Two")])
+    await db_session.commit()
+    day = date(2026, 6, 1)
+    await WorkingTimeService(db_session, max_rows_per_query=2).prepare([], day, day)
+    with pytest.raises(CalendarReadLimit):
+        await WorkingTimeService(db_session, max_rows_per_query=1).prepare([], day, day)
+
+
+def test_capacity_nested_live_windows_keep_overlapping_old_period_unresolved():
+    from app.services.baseline_handover import CapacityPeriod, summarize_capacity
+
+    def period(start, end):
+        return CapacityPeriod(
+            resource_id=A1,
+            cause="booking_overlap",
+            start_date=date(2026, 6, start),
+            end_date=date(2026, 6, end),
+        )
+
+    assert (
+        summarize_capacity([period(8, 8)], [period(1, 8), period(4, 5)], {A1: "Crane"})
+        == []
+    )
+
+
+def test_machine_calendar_budget_charges_only_booked_dst_minutes():
+    from zoneinfo import ZoneInfo
+
+    from app.services.baseline_capacity_budget import (
+        TransitionMinuteBudget,
+        estimate_machine_calendar_work,
+    )
+
+    spring = date(2026, 3, 29)
+    autumn = date(2026, 10, 25)
+    normal = date(2026, 3, 30)
+    budget = TransitionMinuteBudget.build(spring, autumn, ZoneInfo("Europe/Berlin"))
+    assert budget.minutes_between(spring, spring) == 23 * 60
+    assert budget.minutes_between(autumn, autumn) == 25 * 60
+    assert budget.minutes_between(normal, normal) == 0
+    assert budget.minutes_between(spring, autumn) == 48 * 60
+    assert estimate_machine_calendar_work([(normal, normal)], 0, budget) == 0
+    assert estimate_machine_calendar_work([(normal, normal)], 7, budget) == 14 * (4 + 4)
+    assert (
+        estimate_machine_calendar_work([(spring, normal)], 7, budget)
+        == 2 * 112 + 15 * 23 * 60
+    )

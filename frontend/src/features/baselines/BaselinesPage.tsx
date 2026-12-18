@@ -47,10 +47,11 @@ import { useTranslation } from '../../i18n'
 import { queryKeys } from '../../api/queryClient'
 import { useSettings } from '../../context/SettingsContext'
 import { formatDateTime } from '../../utils/date'
+import { BaselineHandover } from './BaselineHandover'
 
 /** Render one field's before/after pair compactly. */
-function formatChange(change: { before?: unknown; after?: unknown }): string {
-  return `${JSON.stringify(change.before ?? null)} → ${JSON.stringify(change.after ?? null)}`
+function formatChange(change: { baseline?: unknown; current?: unknown }): string {
+  return `${JSON.stringify(change.baseline ?? null)} → ${JSON.stringify(change.current ?? null)}`
 }
 
 function DiffSection({
@@ -147,7 +148,7 @@ export function BaselinesPage() {
    */
   const diffQuery = useQuery({
     queryKey: queryKeys.baselines.diff(diffFor?.id ?? 'none'),
-    queryFn: () => getBaselineDiff(diffFor!.id),
+    queryFn: ({ signal }) => getBaselineDiff(diffFor!.id, signal),
     enabled: Boolean(diffFor),
   })
   const diff: BaselineDiff | null = diffQuery.data ?? null
@@ -160,6 +161,10 @@ export function BaselinesPage() {
   }, [diffQuery.error, t])
 
   const showDiff = (baseline: Baseline) => {
+    if (diffFor?.id === baseline.id) {
+      void diffQuery.refetch()
+      return
+    }
     setDiffFor(baseline)
   }
 
@@ -289,6 +294,7 @@ export function BaselinesPage() {
           <Stack gap="sm">
             <SectionHeader title={t('baselines.driftAgainst', { name: diffFor.name })} />
             {diffLoading && <Text size="sm">{t('common.loading')}</Text>}
+            {diff && <BaselineHandover handover={diff.handover} />}
             {diff && !diff.has_drift && <Alert color="green">{t('baselines.noDrift')}</Alert>}
             {diff && diff.has_drift && (
               <>
