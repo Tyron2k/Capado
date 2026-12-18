@@ -1,28 +1,44 @@
 # Publishing a release
 
-What `release.yml` does on its own, and the one step it cannot do.
+Publish both GHCR images first. The workflow publishes the GitHub release only
+after it has verified both exact image tags.
 
 ## Cutting the release
 
-First run the [full candidate CI](../reference/ci.md#exact-release-candidate-validation) and
-wait for **CI passed** to succeed. Record its `headSha` and create the release tag on that
-exact commit in `main` history. A green CodeQL-only push run or a PR check on a different SHA
-does not satisfy this release gate.
-The backend suite includes the [real PostgreSQL restore check](upgrading.md#1-back-up-without-exception),
-including current combined-planning data and a rejected truncated archive. Its failure
-fails the existing CI gate; there is no separate optional restore workflow to overlook.
-Use canonical SemVer: `vMAJOR.MINOR.PATCH`, optionally with a prerelease such as `-rc.1`.
-A bare version is normalized to the same container tag. Numeric identifiers cannot have leading
-zeroes. Build metadata remains supported: `+` is encoded as `_build_` in container tags, so
-`v1.2.3+meta` becomes `1.2.3_build_meta` and cannot collide with prerelease `1.2.3-meta`.
-The encoded tag must fit Docker's 128-character limit. Publish each distinct release version from a
-distinct commit: the immutable `sha-<commit>` tag cannot represent two frontend build versions.
+1. Run the [full candidate CI](../reference/ci.md#exact-release-candidate-validation),
+   wait for `CI passed` and record its full `headSha`. A green CodeQL-only push run or a
+   PR check on another SHA does not count. The backend's [PostgreSQL restore
+   check](upgrading.md#1-back-up-without-exception) is part of that gate.
+2. Save the release notes as a **GitHub draft**, with the canonical `vMAJOR.MINOR.PATCH`
+   tag (prerelease suffix and build metadata are allowed). Use `main` or the exact
+   candidate SHA as the draft target. A historical candidate requires the draft target
+   to be pinned to that SHA. Check that the release notes describe the chosen commit. Set the prerelease
+   checkbox only for a SemVer prerelease. Look up the draft's numeric ID:
 
-Publishing a GitHub release triggers `release.yml`. Before building, it verifies an existing
-successful manual full CI on the tag's resolved SHA. It does not rerun the suite. Without that
-proof, image publication stops; the GitHub release itself is already published, but existing
-container tags remain unchanged. After completing the missing validation, rerun the failed
-release workflow. Builds use the validated immutable SHA, rather than resolving the tag again.
+```bash
+gh api repos/Tyron2k/Capado/releases --paginate --jq \
+  '.[] | select(.draft and .tag_name == "v0.3.3") | .id'
+```
+
+3. In **Actions → Release → Run workflow**, select `main` and enter the version, exact
+   candidate SHA and draft ID. Equivalently:
+
+```bash
+gh workflow run release.yml --repo Tyron2k/Capado --ref main \
+  -f version=v0.3.3 -f source-sha='<FULL_CI_HEAD_SHA>' -f draft-id='<DRAFT_ID>'
+```
+
+Do not click **Publish release**, even as a repository owner. That UI bypasses the gate:
+GitHub still allows users with write access to publish directly, but doing so no longer
+triggers image publication. Avoid changing the draft's tag/target or moving the Git tag
+while the workflow runs; GitHub does not provide an atomic transaction spanning the
+registry, Git tag, and release.
+
+The version requires a `v` prefix. Numeric identifiers cannot have leading zeroes.
+Build metadata uses `_build_` in container tags: `v1.2.3+meta` maps to `1.2.3_build_meta`,
+not the prerelease `1.2.3-meta`. The encoded tag must fit Docker's 128-character limit.
+Use a distinct commit per version: the immutable `sha-<commit>` tag cannot represent
+two frontend build versions.
 
 The workflow then builds both images for `linux/amd64` and
 `linux/arm64` from the `production` targets. It pushes candidates by digest, scans them, records a
@@ -55,8 +71,8 @@ Its `queue: max` retains up to 100 waiting publications; further runs are cancel
 is full. A canceled or interrupted publication can be rerun; version checks still prevent downgrades.
 Before building, it validates the source SHA and version and checks both components' exact/SHA
 tags. An existing tag with another source, version or conflicting digest stops publication.
-Matching existing immutable images are reused and rescanned on **both architectures**; rerunning
-a successful release does not rebuild or overwrite those tags. A partially published immutable
+Matching existing immutable images are reused and rescanned on **both architectures** on a
+retry while the release is still a draft. An already-public release is rejected before any image writes. A partially published immutable
 pair can be completed using its existing digest. Release aliases are compared independently by
 numeric SemVer, so publishing an older maintenance release cannot reset `latest` or a newer line.
 
@@ -68,7 +84,18 @@ The policy helper only implements the version, immutability and recovery rules. 
 pair stops promotion until it is recovered. The `promotion-preflight-<attempt>` artifact records
 old and new digests **before** writing; `promotion-outcome-<attempt>` records the final result.
 A verified pair produces `publication-release` (or `publication-edge`) with both digests and its
-source SHA. These artifacts are retained for 90 days.
+source SHA. These artifacts are retained for 90 days. The last job requires a release receipt
+for the same workflow run **and attempt** and checks that both exact GHCR tags still point to
+the recorded multi-platform digests and candidate revision/version. If the draft title, notes,
+version, target or prerelease flag changed after validation, it stops for review. Only then does it create
+a missing Git tag on the candidate and publish the existing draft. It never rewrites an existing
+tag. A matching existing tag is safe to reuse; a conflicting tag or release stops the workflow.
+
+If a build, scan, promotion, or verification fails, the release stays a draft. If tag creation
+succeeds but publishing the draft fails, the matching tag may remain. Check the draft state if
+GitHub lost the response to the publish request. If GitHub blocks tag creation for an older
+candidate that differs in workflow files, an authorized maintainer can create the matching tag
+at the approved SHA without publishing the draft, then rerun all jobs.
 
 GHCR's [registry API](https://distribution.github.io/distribution/spec/api/) updates one package
 tag at a time and has no transaction spanning backend and frontend. There can be a short mixed
@@ -91,10 +118,10 @@ python3 .github/scripts/publication.py recover /path/to/promotion-journal.json
 Recovery validates all current aliases against the journal before restoring them; it refuses to
 overwrite a later publication. Do not delete immutable tags to force a conflicting retry. Resolve
 an unexpected source/version conflict explicitly or publish a new version from a new validated
-commit. Rerun the original release workflow after recovery; no new GitHub release is required. Approved
-digest artifacts last one day; after that, rerun **all jobs** to regenerate or reuse and rescan
-the candidates. Scan and digest artifact uploads replace their previous attempt, so full reruns
-do not collide with existing artifacts.
+commit. Use **Re-run all jobs** after recovery or after fixing a failed gate. Reuse the same draft ID,
+version and SHA. Do not select **Re-run failed jobs**: the final job rejects a receipt from an
+earlier attempt. Scan and digest artifact uploads replace previous attempts, and eligible
+immutable images are reused and rescanned. No new draft is needed.
 
 ## Making the images pullable — this is manual
 
