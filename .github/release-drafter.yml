@@ -42,7 +42,11 @@ categories:
   - type: version-resolver
     semver-increment: patch
 
-change-template: "- $TITLE @$AUTHOR (#$NUMBER)"
+# Fold repeated Renovate batches without dropping any of their PR references.
+change-template: "- $TITLE @$AUTHOR ($NUMBERS)"
+group-changes:
+  - pattern: '/^chore\(deps\): (?<group>update all non-major dependencies)$/'
+    title-template: "Non-major dependency updates"
 change-title-escapes: '\<*_&'
 
 template: |
