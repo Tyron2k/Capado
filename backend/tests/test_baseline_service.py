@@ -379,3 +379,27 @@ def test_capacity_nested_live_windows_keep_overlapping_old_period_unresolved():
         summarize_capacity([period(8, 8)], [period(1, 8), period(4, 5)], {A1: "Crane"})
         == []
     )
+
+
+def test_machine_calendar_budget_charges_only_booked_dst_minutes():
+    from zoneinfo import ZoneInfo
+
+    from app.services.baseline_capacity_budget import (
+        TransitionMinuteBudget,
+        estimate_machine_calendar_work,
+    )
+
+    spring = date(2026, 3, 29)
+    autumn = date(2026, 10, 25)
+    normal = date(2026, 3, 30)
+    budget = TransitionMinuteBudget.build(spring, autumn, ZoneInfo("Europe/Berlin"))
+    assert budget.minutes_between(spring, spring) == 23 * 60
+    assert budget.minutes_between(autumn, autumn) == 25 * 60
+    assert budget.minutes_between(normal, normal) == 0
+    assert budget.minutes_between(spring, autumn) == 48 * 60
+    assert estimate_machine_calendar_work([(normal, normal)], 0, budget) == 0
+    assert estimate_machine_calendar_work([(normal, normal)], 7, budget) == 14 * (4 + 4)
+    assert (
+        estimate_machine_calendar_work([(spring, normal)], 7, budget)
+        == 2 * 112 + 15 * 23 * 60
+    )

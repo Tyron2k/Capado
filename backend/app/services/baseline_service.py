@@ -24,7 +24,11 @@ from app.models.base import column_values
 from app.models.baseline import BASELINE_ENTITY_TYPES, Baseline, BaselineEntry
 from app.models.project import Project, WorkPackage
 from app.models.resource import InfrastructureResource, PersonalResource, ResourceType
-from app.services.baseline_capacity_budget import estimate_booking_work
+from app.services.baseline_capacity_budget import (
+    TransitionMinuteBudget,
+    estimate_booking_work,
+    estimate_machine_calendar_work,
+)
 from app.services.baseline_handover import (
     CAPACITY_EVIDENCE,
     MAX_CAPACITY_PERIODS,
@@ -36,6 +40,7 @@ from app.services.baseline_handover import (
     summarize_schedule,
 )
 from app.services.conflict_service import ConflictService
+from app.services.time_zone import planning_zone
 from app.services.unmet_requirements_service import assignment_span
 from app.services.working_time_service import CalendarReadLimit, WorkingTimeService
 
@@ -235,7 +240,8 @@ class BaselineService:
         spans: list[tuple[dt.date, dt.date]] = []
         resource_days = 0
         booking_work = 0
-        calendar_days: dict[UUID, int] = {}
+        personal_days: dict[UUID, int] = {}
+        machine_spans: dict[UUID, list[tuple[dt.date, dt.date]]] = {}
         for rid in resources.keys() & grouped.keys():
             bounds = [span for row in grouped[rid] if (span := assignment_span(row))]
             if not bounds:
@@ -249,11 +255,10 @@ class BaselineService:
             booking_work += estimate_booking_work(bounds, bucket)
             if booking_work > MAX_CAPACITY_BOOKING_WORK:
                 return None, names
-            calendar_days[rid] = (
-                days
-                if personal
-                else sum((last - first).days + 1 for first, last in bounds)
-            )
+            if personal:
+                personal_days[rid] = days
+            else:
+                machine_spans[rid] = bounds
             spans.append((start, end))
         if not spans:
             return [], names
@@ -271,13 +276,23 @@ class BaselineService:
             self.session, max_rows_per_query=MAX_CAPACITY_CALENDAR_ROWS
         )
         try:
-            await working.prepare(list(calendar_days), start, end)
+            await working.prepare([*personal_days, *machine_spans], start, end)
         except CalendarReadLimit:
             return None, names
         calendar_work = 0
-        for rid, days in calendar_days.items():
-            calendar_work += days * working.conflict_lookup_work(
-                rid, isinstance(resources[rid], PersonalResource)
+        for rid, days in personal_days.items():
+            calendar_work += days * working.personal_conflict_lookup_work(rid)
+            if calendar_work > MAX_CAPACITY_CALENDAR_WORK:
+                return None, names
+        transitions = None
+        for rid, bounds in machine_spans.items():
+            window_count = working.availability_window_count(rid)
+            if not window_count:
+                continue
+            if transitions is None:
+                transitions = TransitionMinuteBudget.build(start, end, planning_zone())
+            calendar_work += estimate_machine_calendar_work(
+                bounds, window_count, transitions
             )
             if calendar_work > MAX_CAPACITY_CALENDAR_WORK:
                 return None, names

@@ -158,10 +158,15 @@ Appended rather than edited, for the reason given in ADR-006's note of the same 
   comparison still runs as before; exceeding a capacity limit never counts as
   evidence that a conflict has cleared.
 
-  To reproduce a synthetic dense personal workload, run
+  To reproduce synthetic dense personal and multi-machine workloads, run
   `uv run python -m tests.benchmark_baseline_capacity` from `backend/`. On an
   Apple Silicon development Mac the 100 / 475 / 1,500 overlapping booking
   cases estimated 79,900 / 1,804,525 / 17,998,500 units. Median unguarded conflict
-  computation took about 13 / 411 / 3,114 ms, respectively; the largest case is
-  declined by the capacity preflight (about 1 ms in that run). These timings
-  explain the cutoff but are not part of the production decision.
+  computation in one run took about 3 / 49 / 423 ms, respectively; the largest
+  case is declined by the capacity preflight (about 0.25 ms in that run).
+  Seven machines with seven weekly windows each and one booking per day over
+  99 days used 961,191 booking and 235,116 calendar units (both under budget),
+  with about 10 ms in the conflict engine. The estimate charges the expensive
+  minute-by-minute path only on booked local transition dates, using the
+  same day boundaries as the engine and budgeting all minutes in those dates.
+  These timings explain the cutoff but are not part of the production decision.

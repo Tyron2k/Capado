@@ -141,24 +141,20 @@ class WorkingTimeService:
             raise CalendarReadLimit
         return rows
 
-    def conflict_lookup_work(self, resource_id: UUID, personal: bool) -> int:
-        """Conservative per-day scan estimate for optional handover conflict checks."""
-        if personal:
-            chain = self._group_chain(resource_id)
-            profiles = (
-                1
-                + len(chain)
-                + len(self._bindings.get(resource_id, ()))
-                + sum(len(self._group_bindings.get(group_id, ())) for group_id in chain)
-            )
-            return 2 * profiles + len(self._absences.get(resource_id, ()))
-        windows = len(self._windows.get(resource_id, ()))
-        if not windows:
-            return 0
-        # The DST path checks each actual minute against up to two sets of
-        # windows, so count both the sort and a conservative day of minute checks.
-        candidates = 2 * windows
-        return candidates * (2 * MINUTES_PER_DAY + candidates.bit_length())
+    def personal_conflict_lookup_work(self, resource_id: UUID) -> int:
+        """Conservative per-day scan estimate for personal conflict checks."""
+        chain = self._group_chain(resource_id)
+        profiles = (
+            1
+            + len(chain)
+            + len(self._bindings.get(resource_id, ()))
+            + sum(len(self._group_bindings.get(group_id, ())) for group_id in chain)
+        )
+        return 2 * profiles + len(self._absences.get(resource_id, ()))
+
+    def availability_window_count(self, resource_id: UUID) -> int:
+        """Count loaded recurring windows for a resource's calendar budget."""
+        return len(self._windows.get(resource_id, ()))
 
     async def _load_group_hierarchy(self) -> None:
         """Parent links for resource groups, so a binding can be inherited.
