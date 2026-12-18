@@ -100,7 +100,7 @@ vi.mock('../../hooks/usePermissions', () => ({
 }))
 
 vi.mock('../../context/AuthContext', () => ({
-  useAuth: vi.fn(() => ({ user: null, refresh: vi.fn() })),
+  useAuth: vi.fn(() => ({ user: null, refresh: vi.fn(), refreshScopes: vi.fn() })),
 }))
 
 vi.mock('./WorkPackagesSection', () => ({
@@ -449,14 +449,16 @@ describe('project mutation cache behavior', () => {
   )
 })
 
-it('refreshes editor permission scopes after creating a project', async () => {
+it('refreshes editor permission scopes without rotating the session after creating a project', async () => {
   vi.clearAllMocks()
   mockedGetProjects.mockResolvedValue(mockProjects)
   vi.mocked(createProject).mockResolvedValue(mockProjects[0])
-  const refresh = vi.fn().mockResolvedValue('refreshed-token')
+  const refresh = vi.fn()
+  const refreshScopes = vi.fn().mockResolvedValue(undefined)
   vi.mocked(useAuth).mockReturnValue({
     ...useAuth(),
     refresh,
+    refreshScopes,
     user: {
       id: 'editor',
       name: 'Editor',
@@ -469,6 +471,7 @@ it('refreshes editor permission scopes after creating a project', async () => {
   renderWithProviders(<ProjectsPanel />)
   fireEvent.click(await screen.findByRole('button', { name: /new.*project/i }))
   fireEvent.click(await screen.findByRole('button', { name: 'Save test project' }))
-  await waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+  await waitFor(() => expect(refreshScopes).toHaveBeenCalledOnce())
+  expect(refresh).not.toHaveBeenCalled()
   expect(createProject).toHaveBeenCalledOnce()
 })
