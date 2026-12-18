@@ -64,13 +64,16 @@ jobs:
         run: |
           set -euo pipefail
           docs_only=false
-          # Only the classifier already trusted on main can authorize a
-          # shortcut. Missing base code (including first rollout) runs full CI.
+          # Diff the exact PR merge against its base; unknown paths/modes run full CI.
           if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] &&
-             [ "$(git rev-parse --verify HEAD^1)" = "$BASE_SHA" ] &&
-             classification=$(git show "$BASE_SHA:.github/scripts/ci_docs_only.py" |
-               python3 - "$BASE_SHA" "$HEAD_SHA") &&
-             [ "$classification" = true ]; then
+             [[ "$(git show -s --format=%P HEAD)" = "$BASE_SHA $HEAD_SHA" ]] &&
+             changes=$(git -c core.quotePath=true diff --raw --no-renames --no-ext-diff \
+               --ignore-submodules=none "$BASE_SHA" HEAD --) &&
+             awk -F '\t' '
+               NF != 2 || $1 !~ /^:(100644|000000) (100644|000000) [0-9a-f]+ [0-9a-f]+ [AMD]$/ ||
+                 $2 !~ /^docs\/([A-Za-z0-9_-][A-Za-z0-9_. -]*\/)*[A-Za-z0-9_-][A-Za-z0-9_. -]*\.md$/ { exit 1 }
+               END { if (!NR) exit 1 }
+             ' <<< "$changes"; then
             docs_only=true
           fi
           echo "docs-only=$docs_only" >> "$GITHUB_OUTPUT"
