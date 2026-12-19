@@ -23,7 +23,9 @@ class CiGateTests(unittest.TestCase):
         self.script = textwrap.dedent(gate.split("        run: |\n", 1)[1])
         self.results = {job: {"result": "success"} for job in self.jobs}
 
-    def run_gate(self, results, artifact_statuses=None, api_error=False):
+    def run_gate(
+        self, results, artifact_statuses=None, api_error=False, docs_only=False
+    ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             gh = root / "gh"
@@ -40,6 +42,7 @@ class CiGateTests(unittest.TestCase):
                 env=os.environ
                 | {
                     "JOB_RESULTS": json.dumps(results),
+                    "DOCS_ONLY": str(docs_only).lower(),
                     "PATH": f"{root}:{os.environ['PATH']}",
                     "CHECK_RENOVATE_ARTIFACTS": str(
                         artifact_statuses is not None
@@ -62,6 +65,26 @@ class CiGateTests(unittest.TestCase):
                 with self.subTest(job=job, status=status):
                     results = self.results | {job: {"result": status}}
                     self.assertNotEqual(self.run_gate(results), 0)
+
+    def test_proven_docs_only_allows_only_explicit_skips(self):
+        allowed = {
+            "backend-tests",
+            "frontend-tests",
+            "postgres-smoke",
+            "typecheck-python",
+        }
+        skipped = {job: {"result": "skipped"} for job in allowed}
+        results = self.results | skipped
+        self.assertEqual(self.run_gate(results, docs_only=True), 0)
+        self.assertNotEqual(self.run_gate(results, docs_only=False), 0)
+        for job, state in (
+            ("lint", "skipped"),
+            ("frontend-tests", "failure"),
+            ("codeql", "cancelled"),
+        ):
+            invalid = results | {job: {"result": state}}
+            self.assertNotEqual(self.run_gate(invalid, docs_only=True), 0)
+        self.assertNotEqual(self.run_gate(results, [], docs_only=True), 0)
 
     def test_empty_check_set_is_not_a_success(self):
         self.assertNotEqual(self.run_gate({}), 0)
