@@ -169,15 +169,11 @@ paid Advanced Security license.
 
 ## Renovate updates dependencies
 
-`.github/workflows/renovate.yml` runs the open-source Renovate container on GitHub Actions at
-01:23 UTC every day (02:23 in Berlin in winter, 03:23 in summer). It also supports a manual
-run on `main`, with a read-only full dry run selected by default. Pushes to `main` first
-check for an outdated, same-repository Renovate PR with auto-merge enabled. Only if one
-exists does the workflow mint the app token and run Renovate again. The check uses Git
-ancestry rather than GitHub's eventually computed mergeability status. PR code is never
-checked out or executed by this writing workflow.
-Both the action and the Renovate version are pinned; the GitHub Actions manager also tracks
-the `renovate-version` input, keeping the bot itself up to date.
+Renovate runs on the owner-managed self-hosted runner rather than GitHub Actions. Its
+execution cadence is configured separately from this repository. The former
+`.github/workflows/renovate.yml` is retained as a manually disabled recovery workflow;
+its GitHub Actions schedule, push selector and force options are inactive. Do not start
+a second writing runner while the self-hosted one is active.
 Release Drafter's writing job also requires `main`; PR note previews use a read-only token and
 never execute PR code. Renovate's app token remains restricted to this repository, and its
 minor/patch auto-merge rules still depend on the complete CI and CodeQL gates.
@@ -200,19 +196,12 @@ only `backend/uv.lock` and `frontend/package-lock.json`. No npm lifecycle script
 repository helper, or separate global JSON configuration are needed.
 
 Renovate cannot natively group its `lockFileMaintenance` update type with normal updates.
-Instead, priority and a one-new-PR-per-hour budget choose the routine group first and the
-native lock-only fallback second. Both remain eligible daily, without a narrow time window.
-An existing routine PR disables the parallel fallback for that run. An existing fallback
-is finished before another automatic branch is created. A day without direct updates can
-therefore still get a lock-only PR. Existing branches can be rebased regardless of the
-creation limit. No extra PR or CI run is created for an unchanged lockfile.
-
-Global concurrent creation is not capped, so open manual reviews do not block routine work.
-Manual major and Python-runtime updates use a concurrent cap of two (counting other
-regular Renovate PRs), with no hourly creation limit. Automatic updates are exempt from
-that concurrent cap. Manual updates are sorted after the automatic group and fallback.
-GitHub vulnerability alerts retain their separate budget and priority. These exceptions
-can create additional review/security PRs; this policy does not promise one PR of any kind.
+Both remain eligible at any time, with the direct-update group prioritized over the
+lock-only fallback. The repository configuration places no concurrent PR, hourly PR or
+hourly commit-creation limit on either normal or manual/security updates. The self-hosted
+runner controls when checks actually start. Manual major and Python-runtime PRs still
+require review; creating a PR does not grant merge approval. No extra PR is needed for
+an unchanged lockfile.
 
 `statusCheckWhen.artifactError: always` makes Renovate publish `renovate/artifacts` on
 updated heads. The existing **CI passed** gate requires that status to be successful for
@@ -245,13 +234,10 @@ and preserve the pins instead of treating hexadecimal hashes as version numbers.
 
 Renovate queues GitHub's squash auto-merge. The existing strict branch rules still require
 **CI passed**, an up-to-date branch and CodeQL. The app receives no administrator bypass.
-A `main` push resumes Renovate only for stale auto-merge PRs, allowing a merge/rebase/CI
-sequence without waiting for the next nightly scan or running the full bot every hour.
-The existing concurrency group serializes these runs. Forks, other authors, drafts and
-manual-review PRs do not trigger a writing run. API errors fail the selector visibly.
-Use the manual workflow for recovery. Ordinary contributor PRs remain maintainer-reviewed.
+The next self-hosted run picks up stale auto-merge PRs. Ordinary contributor PRs remain
+maintainer-reviewed.
 
-### One-time bot setup
+### GitHub App and legacy recovery workflow setup
 
 The bot uses a **private GitHub App owned by the repository owner**, reusable across their repositories.
 There is no Mend-hosted app or Mend repository grant. Create the app under
@@ -277,7 +263,8 @@ repositories. Capado's workflow still requests a token restricted to Capado and 
 only Capado. For a repository in another account or organization, the app also needs an
 installation there; a private app is restricted to the account that owns it.
 
-Generate its private key and set these
+The self-hosted runner stores the App credentials outside this repository. For the
+legacy GitHub Actions recovery workflow only, generate its private key and set these
 [repository Actions secrets](https://github.com/Tyron2k/Capado/settings/secrets/actions):
 
 - `RENOVATE_APP_CLIENT_ID`: the app's Client ID from its settings page.
@@ -300,7 +287,8 @@ In repository Actions settings, allow `renovatebot/github-action@*` if third-par
 are restricted to a selected list. Keep the requirement to pin actions to a full commit SHA
 enabled; the workflow already pins this action.
 
-After merging the migration and configuring the app, first preview the planned updates:
+Only when intentionally switching back to GitHub Actions, after stopping the self-hosted
+runner and explicitly enabling the disabled workflow, first preview the planned updates:
 
 ```bash
 gh workflow run renovate.yml --ref main -f dry_run=true
@@ -315,7 +303,8 @@ gh workflow run renovate.yml --ref main -f dry_run=false
 ```
 
 Close any remaining Dependabot PR only after Renovate has produced an equivalent replacement
-or the update is already on `main`. The nightly schedule uses writing mode automatically.
+or the update is already on `main`. When the legacy workflow is enabled, its nightly
+schedule uses writing mode automatically.
 
 ## Inactive discussions
 

@@ -12,8 +12,8 @@
     "test": "vitest --run",
     "test:watch": "vitest",
     "test:coverage": "vitest --run --coverage",
-    "api:generate": "uv --directory ../backend run --frozen --no-dev python -m app.openapi | openapi-typescript --output src/api/generated/schema.d.ts --default-non-nullable false",
-    "api:check": "uv --directory ../backend run --frozen --no-dev python -m app.openapi | openapi-typescript --output src/api/generated/schema.d.ts --default-non-nullable false --check",
+    "api:generate": "uv --directory ../backend run --frozen --no-dev python -m app.openapi | openapi-typesafe --output src/api/generated/schema.d.ts --default-non-nullable false",
+    "api:check": "uv --directory ../backend run --frozen --no-dev python -m app.openapi | openapi-typesafe --output src/api/generated/schema.d.ts --default-non-nullable false --check",
     "test:e2e": "playwright test",
     "e2e:check": "tsc -p tsconfig.e2e.json"
   },
@@ -51,7 +51,7 @@
     "globals": "^17.13.0",
     "jsdom": "^31.0.0",
     "knip": "6.59.0",
-    "openapi-typescript": "7.13.0",
+    "openapi-typesafe": "1.0.0",
     "postcss": "^8.5.26",
     "postcss-preset-mantine": "^1.18.0",
     "typescript": "^6.0.3",
@@ -62,13 +62,9 @@
   "//dependencies-notes": {
     "postcss": "Loaded indirectly by Vite via postcss.config.cjs \u2014 required as the PostCSS engine",
     "postcss-preset-mantine": "Loaded as a plugin via postcss.config.cjs \u2014 provides Mantine CSS transformations",
-    "openapi-typescript": "Its peer metadata still names TypeScript 5. Scope the override to this generator; validate emitted types against TypeScript 5 and the application TypeScript 6 build.",
-    "minimatch": "Upgrade only minimatch 10 consumers to the patched named-export API. Redocly 1.x requires the callable minimatch 5 API; upgrading that chain needs upstream openapi-typescript support. GHSA-g3hv-75wg-m249 concerns optimizationLevel >= 2, absent from minimatch 5."
+    "minimatch": "Upgrade only minimatch 10 consumers to the patched named-export API. Redocly 1.x requires the callable minimatch 5 API; upgrading that chain needs generator support for Redocly 2. GHSA-g3hv-75wg-m249 concerns optimizationLevel >= 2, absent from minimatch 5."
   },
   "overrides": {
-    "openapi-typescript": {
-      "typescript": "$typescript"
-    },
     "minimatch@^10": "^11.0.4"
   },
   "knip": {
